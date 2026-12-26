@@ -26,8 +26,11 @@ for _ in $(seq 1 30); do
 done
 
 echo "$(basename "$APP" .app): ${RESULT:-timed out waiting for the probe page}"
-if [[ "$RESULT" == *"ANGLE Metal Renderer"* ]]; then
-  echo "OK: GPU acceleration is active."
+if [[ "$RESULT" == *"ANGLE Metal Renderer"* && "$RESULT" == *'"draw":"ok"'* ]]; then
+  echo "OK: GPU acceleration is active and WebGL draws render."
+elif [[ "$RESULT" == *"ANGLE Metal Renderer"* ]]; then
+  echo "FAIL: WebGL is on the GPU but draw calls produce no pixels." >&2
+  exit 1
 else
   echo "FAIL: the browser is not using the GPU." >&2
   exit 1

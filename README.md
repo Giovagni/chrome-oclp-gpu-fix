@@ -15,13 +15,14 @@ Exiting GPU process due to errors during initialization
 
 The browser then falls back to software: no WebGL, no WebGPU, and CPU-only rasterization and compositing.
 
-## What was wrong (three separate problems)
+## What was wrong (four separate problems)
 
 | # | Problem | Fix in the shim |
 |---|---------|-----------------|
 | 1 | Chrome only allows the Metal backend on newer Mac models; it reads the machine model from IOKit. | Report `MacBookPro13,1` for `IOPlatformExpertDevice` → `model`, inside the GPU process only. The GPU itself is still reported as what it is. |
 | 2 | ANGLE requires `-[MTLDevice supportsFamily:MTLGPUFamilyMac2]`. Haswell/Broadwell only report `Mac1`. | Answer `YES` for `MTLGPUFamilyMac2`; all other families are unchanged. |
 | 3 | OCLP installs a Monterey-era `Metal.framework` (3802). ANGLE checks the OS version (15.x), then calls `-[MTLCompileOptions setMathMode:]`, which that framework does not have. The GPU process aborts on the first shader link. | Add the missing `MTLCompileOptions` selectors at runtime. `mathMode` maps onto `fastMathEnabled`; tuning-only knobs become no-ops. |
+| 4 | The Monterey Metal compiler miscompiles byte unpacking (`unpack_snorm4x8_to_float`, `as_type<char4>`) of a value loaded from a `constant` buffer in a **vertex** function. ANGLE uses it in every WebGL vertex shader (`gl_Position.y *= unpack_snorm4x8_to_float(ANGLE_flipXY).w`), so `y` becomes 0 and every triangle is degenerate. WebGL reports no error but draws nothing; for example, Google Maps satellite view stays black. | Rewrite shader source before compilation: `unpack_snorm4x8_to_float` / `unpack_unorm4x8_to_float` become equivalent shift-based helpers, which compile correctly. |
 
 ## Supported browsers
 
@@ -48,7 +49,7 @@ Requires an Intel Mac, Xcode Command Line Tools (`xcode-select --install`), and 
 ```bash
 ./scripts/install.sh      # build, patch all supported browsers, register auto re-patch agent
 # quit the browser with Cmd+Q, reopen it, check chrome://gpu or brave://gpu
-./scripts/check.sh                                  # optional: probe WebGL (Chrome) with a throwaway profile
+./scripts/check.sh                                  # optional: probe WebGL (Chrome) with a throwaway profile; checks that draws produce pixels
 ./scripts/check.sh "/Applications/Brave Browser.app" # same for Brave
 ```
 
@@ -73,7 +74,7 @@ WebGL: Hardware accelerated             WebGPU: Hardware accelerated (see limits
 WebGL renderer: ANGLE (Intel, ANGLE Metal Renderer: Intel Iris Graphics)
 ```
 
-In WebGL stress tests (2000 draws/frame, Canvas 2D, CSS filters; 60 s on Chrome, 45 s on Brave), there were no GPU process crashes and no context loss.
+WebGL draws are verified pixel by pixel (`check.sh` draws a triangle and reads it back), and Google Maps satellite view renders. In WebGL stress tests (2000 draws/frame, Canvas 2D, CSS filters; 60 s on Chrome, 45 s on Brave), there were no GPU process crashes and no context loss.
 
 ## Known limits
 

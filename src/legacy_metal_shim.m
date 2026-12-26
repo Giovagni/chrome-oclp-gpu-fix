@@ -9,6 +9,8 @@
 //      requires before creating its Metal display.
 //   3. Backfills MTLCompileOptions selectors (macOS 13-15) missing from OCLP's
 //      Monterey-era Metal.framework, which ANGLE calls on macOS 15.
+//   4. Rewrites byte-unpacking calls in shader source that the Monterey Metal
+//      compiler miscompiles in vertex functions (WebGL drew nothing).
 // Every other query passes through unchanged.
 
 #import <Foundation/Foundation.h>
@@ -91,6 +93,72 @@ static void backfillCompileOptions(void) {
     addIfMissing(c, sel_registerName(getters[i]), (IMP)bf_getZero, "q@:");
 }
 
+// ---- Work around a Haswell/Broadwell Metal compiler bug in ANGLE's shaders ----
+// On OCLP's Monterey-era compiler, unpacking bytes (unpack_snorm4x8_to_float,
+// as_type<char4>) from a value loaded out of a `constant` buffer in a *vertex*
+// function yields garbage. ANGLE does exactly that for every WebGL vertex
+// shader: gl_Position.y *= unpack_snorm4x8_to_float(ANGLE_flipXY).w, so y
+// collapses to 0, every triangle is degenerate and nothing is drawn (black
+// WebGL canvases, e.g. Google Maps satellite view) with no error reported.
+// Equivalent shift-based versions compile correctly, so rewrite the source.
+
+static NSString *const kUnpackHelpers =
+    @"\n// legacy_metal_shim: shift-based unpack (Haswell compiler workaround)\n"
+     "static inline metal::float4 legacy_unpack_snorm4x8_to_float(uint x) {\n"
+     "  int s = as_type<int>(x);\n"
+     "  metal::int4 b = metal::int4((s << 24) >> 24, (s << 16) >> 24, (s << 8) >> 24, s >> 24);\n"
+     "  return metal::max(metal::float4(b) / 127.0f, -1.0f);\n"
+     "}\n"
+     "static inline metal::float4 legacy_unpack_unorm4x8_to_float(uint x) {\n"
+     "  return metal::float4(metal::uint4(x & 0xffu, (x >> 8) & 0xffu, (x >> 16) & 0xffu, x >> 24)) / 255.0f;\n"
+     "}\n";
+
+static NSString *rewriteShaderSource(NSString *src) {
+  if (![src containsString:@"unpack_snorm4x8_to_float"] &&
+      ![src containsString:@"unpack_unorm4x8_to_float"]) {
+    return src;
+  }
+  NSMutableString *s = [src mutableCopy];
+  for (NSString *name in @[ @"unpack_snorm4x8_to_float", @"unpack_unorm4x8_to_float" ]) {
+    NSString *repl = [@"legacy_" stringByAppendingString:name];
+    [s replaceOccurrencesOfString:[@"metal::" stringByAppendingString:name]
+                       withString:repl
+                          options:0
+                            range:NSMakeRange(0, s.length)];
+  }
+  // Helpers go right after <metal_stdlib> so they precede every use.
+  NSRange inc = [s rangeOfString:@"#include <metal_stdlib>"];
+  if (inc.location != NSNotFound) {
+    NSRange eol = [s rangeOfString:@"\n" options:0 range:NSMakeRange(NSMaxRange(inc), s.length - NSMaxRange(inc))];
+    NSUInteger at = eol.location == NSNotFound ? s.length : NSMaxRange(eol);
+    [s insertString:kUnpackHelpers atIndex:at];
+  } else {
+    [s insertString:[@"#include <metal_stdlib>\n" stringByAppendingString:kUnpackHelpers] atIndex:0];
+  }
+  return s;
+}
+
+static IMP gOrigNewLibrary, gOrigNewLibraryAsync;
+
+static id shim_newLibraryWithSource(id self, SEL _cmd, NSString *src, MTLCompileOptions *opt, NSError **err) {
+  return ((id(*)(id, SEL, id, id, NSError **))gOrigNewLibrary)(self, _cmd, rewriteShaderSource(src), opt, err);
+}
+
+static void shim_newLibraryWithSourceAsync(id self, SEL _cmd, NSString *src, MTLCompileOptions *opt, id handler) {
+  ((void (*)(id, SEL, id, id, id))gOrigNewLibraryAsync)(self, _cmd, rewriteShaderSource(src), opt, handler);
+}
+
+static void hookShaderCompilation(Class deviceClass) {
+  Method m = class_getInstanceMethod(deviceClass, @selector(newLibraryWithSource:options:error:));
+  if (m && method_getImplementation(m) != (IMP)shim_newLibraryWithSource) {
+    gOrigNewLibrary = method_setImplementation(m, (IMP)shim_newLibraryWithSource);
+  }
+  m = class_getInstanceMethod(deviceClass, @selector(newLibraryWithSource:options:completionHandler:));
+  if (m && method_getImplementation(m) != (IMP)shim_newLibraryWithSourceAsync) {
+    gOrigNewLibraryAsync = method_setImplementation(m, (IMP)shim_newLibraryWithSourceAsync);
+  }
+}
+
 __attribute__((constructor)) static void shim_init(void) {
   // Injected by gpu_launcher; don't let it leak into anything this process spawns.
   unsetenv("DYLD_INSERT_LIBRARIES");
@@ -108,6 +176,7 @@ __attribute__((constructor)) static void shim_init(void) {
   @autoreleasepool {
     backfillCompileOptions();
     for (id<MTLDevice> device in MTLCopyAllDevices()) {
+      hookShaderCompilation(object_getClass(device));
       Method m = class_getInstanceMethod(object_getClass(device), @selector(supportsFamily:));
       if (!m || method_getImplementation(m) == (IMP)shim_supportsFamily) continue;
       IMP previous = method_setImplementation(m, (IMP)shim_supportsFamily);
