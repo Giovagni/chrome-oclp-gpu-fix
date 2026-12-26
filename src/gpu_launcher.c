@@ -1,4 +1,5 @@
-// gpu_launcher — stands in for "Google Chrome Helper (GPU)".
+// gpu_launcher — stands in for a Chromium GPU-hosting helper (e.g. "Google Chrome
+// Helper (Aperitif)", "Brave Browser Helper (GPU)").
 //
 // Sets DYLD_INSERT_LIBRARIES to the shim that sits next to this executable,
 // then execv()s the original helper ("<name>.real") with the same argv. execv
