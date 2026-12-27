@@ -1,0 +1,59 @@
+name: Compatibility report
+description: Tell us whether the patch works on your Mac (works or not, both help).
+title: "[Report] <Mac model> — <works / partly / doesn't work>"
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Reports from **Broadwell** Macs (MacBook Pro 12,1, MacBook Air 7,x, iMac 16,x) are especially useful because they are not tested yet.
+        Find your model in  → About This Mac → More Info → System Report (e.g. `MacBookPro12,1`).
+  - type: input
+    id: model
+    attributes:
+      label: Mac model
+      placeholder: MacBookPro12,1 (early 2015, Iris 6100)
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS and OCLP version
+      placeholder: macOS 15.8.3, OCLP 2.5.1
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      description: From chrome://version or brave://version
+      placeholder: Chrome 159.0.8154.113 / Brave 1.101.68
+    validations:
+      required: true
+  - type: input
+    id: patch
+    attributes:
+      label: Patch version
+      description: Run `cd ~/chrome-oclp-gpu-fix && git describe --tags`
+      placeholder: v1.2.0
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Works — everything "Hardware accelerated"
+        - Partly works
+        - Doesn't work — still "Software only"
+    validations:
+      required: true
+  - type: textarea
+    id: gpu
+    attributes:
+      label: Graphics Feature Status
+      description: Copy the "Graphics Feature Status" section from chrome://gpu (or brave://gpu) after restarting the browser.
+      render: text
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything else, e.g. black WebGL canvases, crashes, or output of `./scripts/check.sh`.
