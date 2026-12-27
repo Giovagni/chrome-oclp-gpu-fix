@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Thanks for reporting! Reports from **Broadwell** Macs (MacBook Pro 12,1, MacBook Air 7,x, iMac 16,x) are especially useful because they are not tested yet.
-        Find your model in  → About This Mac → More Info → System Report (e.g. `MacBookPro12,1`).
+        Find your model in Apple menu → About This Mac → More Info → System Report (e.g. `MacBookPro12,1`).
   - type: input
     id: model
     attributes:
