@@ -1,98 +1,97 @@
 # chrome-oclp-gpu-fix
 
-**Fix for Google Chrome and Brave "Hardware acceleration disabled" / "WebGL: Software only" on OpenCore Legacy Patcher Macs.**
+**Brings back GPU acceleration in Google Chrome and Brave on Intel Macs running macOS through [OpenCore Legacy Patcher](https://github.com/dortania/OpenCore-Legacy-Patcher).**
 
-Restores GPU acceleration in Google Chrome and Brave (Chromium 152+) on Intel Macs with Haswell/Broadwell
-graphics running a newer macOS through [OpenCore Legacy Patcher](https://github.com/dortania/OpenCore-Legacy-Patcher).
+Since Chromium 152, on Haswell/Broadwell Macs (Intel Iris / HD Graphics) `chrome://gpu` shows
+*"Software only, hardware acceleration disabled"*: WebGL off, video and scrolling on the CPU, fans spinning.
+This patch makes everything **Hardware accelerated** again. On a MacBook Pro 2013, CPU use on an animated page dropped from 160% to 32%.
 
-Since Chromium 152 removed the macOS OpenGL backend, Chromium browsers need ANGLE's Metal backend.
-On these Macs it refuses to create a Metal display, and the GPU process exits with:
+## Install
+
+You need an Intel Mac and the browser in `/Applications`. Open **Terminal** and run:
+
+```bash
+# 1. Apple's command line tools (one time; confirm the popup)
+xcode-select --install
+
+# 2. Download and install
+git clone https://github.com/Giovagni/chrome-oclp-gpu-fix.git ~/chrome-oclp-gpu-fix
+cd ~/chrome-oclp-gpu-fix && ./scripts/install.sh
+```
+
+3. Quit the browser with **Cmd+Q** and reopen it.
+4. Open `chrome://gpu` (or `brave://gpu`): the lines should say **Hardware accelerated**.
+
+The patch re-applies itself automatically when Chrome or Brave update.
+
+**Update:** `cd ~/chrome-oclp-gpu-fix && git pull && ./scripts/install.sh`
+**Uninstall:** `cd ~/chrome-oclp-gpu-fix && ./scripts/uninstall.sh` (restores the original browser files)
+
+## Compatibility
+
+| Tested on | macOS / OCLP | Browsers |
+|---|---|---|
+| MacBook Pro 11,1 (late 2013, Iris 5100) | Sequoia 15.8.3, OCLP 2.5.1 | Chrome 159, Brave 1.101 |
+| Mac mini 7,1 (late 2014) — user report | Sequoia 15.8.0, OCLP 2.5.1 | Brave 1.101 |
+
+Should also work on other Haswell/Broadwell Macs on Sonoma or Sequoia: MacBook Pro 11,x / 12,1, MacBook Air 6,x / 7,x,
+iMac 14,1 / 16,x. Not tested yet: [reports are welcome](https://github.com/Giovagni/chrome-oclp-gpu-fix/issues).
+Supported browsers: Chrome (also Beta / Dev / Canary), Brave (also Beta / Nightly). Chromium is detected but untested.
+
+## Known limits
+
+- **WebGPU compute** does not work (Metal compiler error on Haswell). WebGPU rendering and WebGL work.
+- Heavy WebGL pages are slow for the first few seconds while shaders compile.
+- A future Chrome version may need a patch update. If `chrome://gpu` goes back to "Software only", update with the command above or open an issue.
+
+<details>
+<summary><b>Technical details</b> — what was broken and how the patch works</summary>
+
+### The failure
+
+Chromium 152 removed the macOS OpenGL backend, so it needs ANGLE's Metal backend. On these Macs ANGLE refuses to create a
+Metal display and the GPU process exits:
 
 ```
 GLDisplayEGL::Initialize failed.
 Exiting GPU process due to errors during initialization
 ```
 
-The browser then falls back to software: no WebGL, no WebGPU, and CPU-only rasterization and compositing.
-
-## What was wrong (four separate problems)
+### Four separate problems
 
 | # | Problem | Fix in the shim |
 |---|---------|-----------------|
 | 1 | Chrome only allows the Metal backend on newer Mac models; it reads the machine model from IOKit. | Report `MacBookPro13,1` for `IOPlatformExpertDevice` → `model`, inside the GPU process only. The GPU itself is still reported as what it is. |
 | 2 | ANGLE requires `-[MTLDevice supportsFamily:MTLGPUFamilyMac2]`. Haswell/Broadwell only report `Mac1`. | Answer `YES` for `MTLGPUFamilyMac2`; all other families are unchanged. |
-| 3 | OCLP installs a Monterey-era `Metal.framework` (3802). ANGLE checks the OS version (15.x), then calls `-[MTLCompileOptions setMathMode:]`, which that framework does not have. The GPU process aborts on the first shader link. | Add the missing `MTLCompileOptions` selectors at runtime. `mathMode` maps onto `fastMathEnabled`; tuning-only knobs become no-ops. |
-| 4 | The Monterey Metal compiler miscompiles byte unpacking (`unpack_snorm4x8_to_float`, `as_type<char4>`) of a value loaded from a `constant` buffer in a **vertex** function. ANGLE uses it in every WebGL vertex shader (`gl_Position.y *= unpack_snorm4x8_to_float(ANGLE_flipXY).w`), so `y` becomes 0 and every triangle is degenerate. WebGL reports no error but draws nothing; for example, Google Maps satellite view stays black. | Rewrite shader source before compilation: `unpack_snorm4x8_to_float` / `unpack_unorm4x8_to_float` become equivalent shift-based helpers, which compile correctly. |
+| 3 | OCLP installs a Monterey-era `Metal.framework` (3802). ANGLE checks the OS version (15.x), then calls `-[MTLCompileOptions setMathMode:]`, which that framework lacks. The GPU process aborts on the first shader link. | Add the missing `MTLCompileOptions` selectors at runtime. `mathMode` maps onto `fastMathEnabled`; tuning-only knobs become no-ops. |
+| 4 | The Monterey Metal compiler miscompiles byte unpacking (`unpack_snorm4x8_to_float`) of a `constant`-buffer value in a vertex function. ANGLE uses it in every WebGL vertex shader, so every triangle is degenerate: WebGL reports no error but draws nothing (e.g. black Google Maps satellite view). | Rewrite shader source before compilation to equivalent shift-based helpers, which compile correctly. |
 
-## Supported browsers
+### How it is applied
 
-| Browser | Tested version |
-|---------|----------------|
-| Google Chrome (also Beta / Dev / Canary) | 159.0.8154.113 |
-| Brave Browser (also Beta / Nightly) | 1.101.68 (Chromium 159) |
-| Chromium | detected, untested |
+- `<Browser> Helper (GPU)`, `(Aperitif)` and `(Aperitif GPU)` host the GPU process (Chromium 159 uses Aperitif). Each executable is renamed to `….real` and replaced by a tiny launcher that sets `DYLD_INSERT_LIBRARIES` to the shim and `execv`s the original.
+- Only those helper bundles are re-signed (ad hoc) so `dyld` accepts the shim. The browser executable and framework keep the vendor's signature; Keychain items and the profile are untouched.
+- The shim does nothing outside a `--type=gpu-process` process, and removes `DYLD_INSERT_LIBRARIES` from its environment so nothing it spawns inherits it.
+- Original helpers are backed up per browser and version; `uninstall.sh` restores them byte for byte.
+- A LaunchAgent re-patches when a browser updates or is installed (it watches `/Applications` and each browser's versions folder, plus every 30 minutes).
 
-With no arguments, the scripts handle every supported browser found in `/Applications`; you can also pass app paths explicitly.
+### Testing
 
-## How it is applied
+`./scripts/check.sh` (or `check.sh "/Applications/Brave Browser.app"`) starts the browser with a throwaway profile,
+draws a WebGL triangle and reads the pixel back. Stress tests (2000 WebGL draws/frame, Canvas 2D, CSS filters) ran with no
+GPU process crashes or context loss. If a new Chromium calls more Metal API that OCLP lacks, the GPU log shows
+`unrecognized selector`: add it to `backfillCompileOptions()` in `src/legacy_metal_shim.m`.
 
-- `<Browser> Helper (GPU)`, `(Aperitif)` and `(Aperitif GPU)` host the GPU process. Chromium 159 uses **Aperitif**. Each one's executable is renamed to `….real` and replaced by a tiny launcher. The launcher sets `DYLD_INSERT_LIBRARIES` to the shim and `execv`s the original, so the PID stays the same.
-- Only those helper bundles are re-signed (ad hoc) so `dyld` accepts the shim. The browser executable and its framework keep the **vendor's signature** (Google, Brave). Keychain items and the profile are untouched.
-- The shim does nothing outside a `--type=gpu-process` process. It also removes `DYLD_INSERT_LIBRARIES` from its own environment, so the variable is not passed to anything it spawns.
-- Original helper bundles are backed up per browser and version, and `uninstall.sh` puts them back byte-for-byte.
-- A LaunchAgent re-runs the patch when a browser updates or a supported browser is installed: it watches `/Applications` and each browser's versions folder, and also runs every 30 minutes. New versions are patched before they are first launched.
-
-## Install
-
-Requires an Intel Mac, Xcode Command Line Tools (`xcode-select --install`), and the browser in `/Applications`.
-
-```bash
-./scripts/install.sh      # build, patch all supported browsers, register auto re-patch agent
-# quit the browser with Cmd+Q, reopen it, check chrome://gpu or brave://gpu
-./scripts/check.sh                                  # optional: probe WebGL (Chrome) with a throwaway profile; checks that draws produce pixels
-./scripts/check.sh "/Applications/Brave Browser.app" # same for Brave
-```
-
-To uninstall:
-
-```bash
-./scripts/uninstall.sh    # restore the original helpers, remove agent and files
-```
-
-If you patch while the browser is running, the change applies the next time you start it. Chromium remembers a failed GPU init for the whole session.
-
-## Tested
-
-MacBookPro11,1 (late 2013, Intel Iris 5100 / Haswell), macOS 15.8.3 via OCLP 2.5.1, Chrome 159.0.8154.113 and Brave 1.101.68.
-
-`chrome://gpu` after patching:
-
-```
-Canvas: Hardware accelerated            Rasterization: Hardware accelerated
-Compositing: Hardware accelerated       Video Decode/Encode: Hardware accelerated
-WebGL: Hardware accelerated             WebGPU: Hardware accelerated (see limits)
-WebGL renderer: ANGLE (Intel, ANGLE Metal Renderer: Intel Iris Graphics)
-```
-
-WebGL draws are verified pixel by pixel (`check.sh` draws a triangle and reads it back), and Google Maps satellite view renders. In WebGL stress tests (2000 draws/frame, Canvas 2D, CSS filters; 60 s on Chrome, 45 s on Brave), there were no GPU process crashes and no context loss.
-
-## Known limits
-
-- **WebGPU compute pipelines fail.** The Monterey Metal compiler on Haswell returns `Compiler encountered an internal error` for every compute pipeline. WebGPU render pipelines work at 60 fps. Sites see a WebGPU adapter, but compute work reports a pipeline error (no crash).
-- The first seconds of a heavy WebGL page are slow while Metal shaders compile; the pipeline cache helps on later visits.
-- Built and tested only on Haswell (Iris 5100). Broadwell (HD 6000 / Iris 6100) uses the same OCLP Metal stack and should behave the same, but that is untested. Reports are welcome.
-- A future Chromium may call more macOS 15+ Metal API that OCLP's framework lacks. The GPU log will then show `unrecognized selector`. Add the selector to `backfillCompileOptions()` (or a similar backfill for another class).
+</details>
 
 ## Search keywords
 
-If you landed here from a search: this addresses Chrome / Brave / Chromium 152, 153, 154 … 159+ on OCLP-patched Intel Macs showing
-`chrome://gpu` / `brave://gpu` → *Canvas: Software only, hardware acceleration disabled*, *WebGL: Software only*, *WebGPU: Disabled*,
+Chrome / Brave / Chromium 152, 153 … 159+ on OCLP-patched Intel Macs: `chrome://gpu` / `brave://gpu` showing
+*Canvas: Software only, hardware acceleration disabled*, *WebGL: Software only*, *WebGPU: Disabled*,
 `GLDisplayEGL::Initialize failed`, `Initialization of all (1) EGL display types failed`,
-`Exiting GPU process due to errors during initialization`, or a GPU process crash with
-`-[MTLCompileOptionsInternal setMathMode:]: unrecognized selector`.
+`Exiting GPU process due to errors during initialization`, `-[MTLCompileOptionsInternal setMathMode:]: unrecognized selector`.
+MacBook Pro 2013 / 2014 / 2015, MacBook Air 2013–2015, iMac 2013 / 2015, Mac mini 2014; macOS Sonoma 14 / Sequoia 15;
+OpenCore Legacy Patcher; Intel Haswell / Broadwell, Iris 5100 / Iris Pro 5200 / Iris 6100 / HD 5000 / HD 6000; ANGLE Metal backend.
 
-Likely affected (same OCLP Metal 3802 stack; only the first is tested): MacBook Pro 11,1 / 11,2 / 11,3 (2013–2014, Iris 5100 / Iris Pro 5200),
-MacBook Pro 12,1 (2015, Iris 6100), MacBook Air 6,x / 7,x (HD 5000 / HD 6000), iMac 14,1 (Iris Pro 5200), iMac 16,1 / 16,2 (HD 6000 / Iris Pro 6200), Mac mini 7,1 —
-on macOS Sonoma 14 or Sequoia 15 via OpenCore Legacy Patcher. Intel Haswell / Broadwell, Intel Iris / HD Graphics, ANGLE Metal backend.
+---
 
-## Not affiliated with Google, Brave, Apple or Dortania. Use at your own risk.
+Not affiliated with Google, Brave, Apple or Dortania. Use at your own risk.
