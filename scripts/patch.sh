@@ -27,6 +27,8 @@ LAUNCHER="$LIBDIR/gpu_launcher"
 KNOWN_APPS=(
   "Google Chrome" "Google Chrome Beta" "Google Chrome Dev" "Google Chrome Canary"
   "Brave Browser" "Brave Browser Beta" "Brave Browser Nightly"
+  "Microsoft Edge" "Microsoft Edge Beta" "Microsoft Edge Dev" "Microsoft Edge Canary"
+  "Opera" "Opera Beta" "Opera Developer"
   "Chromium"
 )
 # Helper variants that can host --type=gpu-process (prefixed with the product name).
@@ -180,6 +182,22 @@ patch_electron() {
   done
 }
 
+# Chromium major version of a browser framework version folder. Chrome, Brave and
+# Edge use the Chromium version for the folder name; Opera (and browsers numbered
+# below 100, like Vivaldi) use their own, so read the "Chrome/x.0.y.z" user-agent
+# string embedded in the framework instead (highest one found).
+chromium_major() {
+  local vdir="$1" product="$2" version="$3" ua
+  local major="${version%%.*}"
+  if [[ "$product" != Opera* && "$major" =~ ^[0-9]+$ ]] && ((major >= 100)); then
+    echo "$major"
+    return
+  fi
+  ua="$(strings -n 14 "$vdir/$product Framework" 2>/dev/null |
+    grep -oE 'Chrome/[0-9]{2,3}\.0\.[0-9]{4}\.[0-9]+' | sed 's#Chrome/##' | sort -t. -k1,1n | tail -1 || true)"
+  echo "${ua%%.*}"
+}
+
 patch_app() {
   local app="$1"
   if [[ -d "$app/Contents/Frameworks/Electron Framework.framework" ]]; then
@@ -199,7 +217,20 @@ patch_app() {
     vdir="${vdir%/}"
     [[ -L "$vdir" ]] && continue  # "Current" symlink
     version="$(basename "$vdir")"
-    for suffix in "${HELPER_SUFFIXES[@]}"; do
+    local suffixes=("${HELPER_SUFFIXES[@]}")
+    # Browsers without the Aperitif helpers (e.g. Opera) run the GPU process in the
+    # generic "<product> Helper".
+    [[ -d "$vdir/Helpers/$product Helper (Aperitif).app" ]] || suffixes+=("Helper")
+    if [[ $MODE == install ]]; then
+      local cmajor
+      cmajor="$(chromium_major "$vdir" "$product" "$version")"
+      if [[ "$cmajor" =~ ^[0-9]+$ ]] && ((cmajor < 152)); then
+        # Chromium < 152 still has the OpenGL backend and already uses the GPU.
+        log "skip $product $version: Chromium $cmajor still has the OpenGL backend and works without this patch"
+        continue
+      fi
+    fi
+    for suffix in "${suffixes[@]}"; do
       name="$product $suffix"
       bundle="$vdir/Helpers/$name.app"
       macos="$bundle/Contents/MacOS"
