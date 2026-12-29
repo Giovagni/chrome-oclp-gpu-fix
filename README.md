@@ -33,8 +33,9 @@ The patch re-applies itself automatically when Chrome or Brave update.
 |---|---|---|
 | MacBook Pro 11,1 (late 2013, Iris 5100) | Sequoia 15.8.3, OCLP 2.5.1 | Chrome 159, Brave 1.101 |
 | Mac mini 7,1 (late 2014) — user report | Sequoia 15.8.0, OCLP 2.5.1 | Brave 1.101 |
+| MacBook Pro 11,5 (mid 2015, Iris Pro 5200 + AMD) — user report | Sequoia 15.8.5, OCLP 3.0.0 | Chrome |
 
-Should also work on other Haswell/Broadwell Macs on Sonoma or Sequoia: MacBook Pro 11,x / 12,1, MacBook Air 6,x / 7,x,
+Should also work on other Haswell/Broadwell Macs on Sonoma or Sequoia: MacBook Pro 11,1–11,4 / 12,1, MacBook Air 6,x / 7,x,
 iMac 14,1 / 16,x. Not tested yet: [reports are welcome](https://github.com/Giovagni/chrome-oclp-gpu-fix/issues/new?template=compatibility-report.yml).
 Supported browsers: Chrome (also Beta / Dev / Canary), Brave (also Beta / Nightly). Chromium is detected but untested.
 
