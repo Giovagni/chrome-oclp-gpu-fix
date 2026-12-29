@@ -2,7 +2,7 @@
 // GPUs (Haswell/Broadwell, Metal "Mac1" family) running on OCLP-patched macOS.
 //
 // Injected by gpu_launcher into Chrome's GPU-hosting helpers. It acts only in a
-// --type=gpu-process process, and does three things:
+// --type=gpu-process process, and does the following:
 //   1. Reports a Skylake-era machine model for the platform expert device, so
 //      Chrome's model-based gate allows the Metal backend.
 //   2. Answers YES to -[MTLDevice supportsFamily:MTLGPUFamilyMac2], which ANGLE
@@ -11,6 +11,8 @@
 //      Monterey-era Metal.framework, which ANGLE calls on macOS 15.
 //   4. Rewrites byte-unpacking calls in shader source that the Monterey Metal
 //      compiler miscompiles in vertex functions (WebGL drew nothing).
+//   5. Drops [[max_total_threads_per_threadgroup(N)]] from compute kernels, which
+//      makes the same compiler fail every WebGPU compute pipeline.
 // Every other query passes through unchanged.
 
 #import <Foundation/Foundation.h>
@@ -113,7 +115,24 @@ static NSString *const kUnpackHelpers =
      "  return metal::float4(metal::uint4(x & 0xffu, (x >> 8) & 0xffu, (x >> 16) & 0xffu, x >> 24)) / 255.0f;\n"
      "}\n";
 
+// WebGPU (Dawn) tags every compute kernel with [[max_total_threads_per_threadgroup(N)]].
+// The same Monterey-era compiler fails on that attribute when the compute pipeline
+// is built ("Compiler encountered an internal error"), so every WebGPU compute
+// pipeline failed. It is only an occupancy hint, so drop it.
+static NSString *stripMaxThreadsAttribute(NSString *src) {
+  if (![src containsString:@"max_total_threads_per_threadgroup"]) return src;
+  static NSRegularExpression *re;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    re = [NSRegularExpression regularExpressionWithPattern:@"\\[\\[\\s*max_total_threads_per_threadgroup\\s*\\(\\s*\\d+\\s*\\)\\s*\\]\\]"
+                                                   options:0
+                                                     error:nil];
+  });
+  return [re stringByReplacingMatchesInString:src options:0 range:NSMakeRange(0, src.length) withTemplate:@""];
+}
+
 static NSString *rewriteShaderSource(NSString *src) {
+  src = stripMaxThreadsAttribute(src);
   if (![src containsString:@"unpack_snorm4x8_to_float"] &&
       ![src containsString:@"unpack_unorm4x8_to_float"]) {
     return src;

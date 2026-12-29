@@ -2,7 +2,8 @@
 <meta charset="utf-8">
 <title>WebGL probe</title>
 <script>
-// Reports the WebGL renderer AND whether a draw call actually produces pixels.
+// Reports the WebGL renderer, whether a WebGL draw call actually produces pixels,
+// and whether a WebGPU compute pass returns the right result.
 // A red full-screen triangle is drawn over a green clear; the centre pixel must be red.
 (async () => {
   const o = {};
@@ -33,6 +34,32 @@
     o.draw = px[0] > 200 && px[1] < 50 ? 'ok' : 'NOTHING_DRAWN(' + px.join(',') + ')';
   }
   o.hw = !!document.createElement('canvas').getContext('webgl', { failIfMajorPerformanceCaveat: true });
+  // WebGPU compute: double four numbers on the GPU and read them back.
+  try {
+    const ad = navigator.gpu && await navigator.gpu.requestAdapter();
+    if (!ad) {
+      o.compute = 'NO_WEBGPU';
+    } else {
+      const dev = await ad.requestDevice();
+      const mod = dev.createShaderModule({ code: `
+        @group(0) @binding(0) var<storage, read_write> d: array<f32>;
+        @compute @workgroup_size(4) fn main(@builtin(global_invocation_id) i: vec3u) { d[i.x] = d[i.x] * 2.0; }` });
+      const pipe = await dev.createComputePipelineAsync({ layout: 'auto', compute: { module: mod, entryPoint: 'main' } });
+      const buf = dev.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC, mappedAtCreation: true });
+      new Float32Array(buf.getMappedRange()).set([1, 2, 3, 4]); buf.unmap();
+      const rd = dev.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+      const enc = dev.createCommandEncoder(), pass = enc.beginComputePass();
+      pass.setPipeline(pipe);
+      pass.setBindGroup(0, dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: buf } }] }));
+      pass.dispatchWorkgroups(1); pass.end();
+      enc.copyBufferToBuffer(buf, 0, rd, 0, 16); dev.queue.submit([enc.finish()]);
+      await rd.mapAsync(GPUMapMode.READ);
+      const r = Array.from(new Float32Array(rd.getMappedRange())).join(',');
+      o.compute = r === '2,4,6,8' ? 'ok' : 'WRONG(' + r + ')';
+    }
+  } catch (e) {
+    o.compute = 'FAIL(' + String(e.message || e).split('\n')[0] + ')';
+  }
   document.title = 'RES ' + JSON.stringify(o);
 })();
 </script>

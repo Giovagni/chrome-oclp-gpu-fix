@@ -1,5 +1,6 @@
 #!/bin/bash
-# Launch a throwaway browser profile and report which WebGL renderer it gets.
+# Launch a throwaway browser profile and report which WebGL renderer it gets,
+# whether WebGL draws render, and whether WebGPU compute works.
 # Does not touch your real profile.
 #
 # Usage: check.sh [path/to/Browser.app]   (default: Google Chrome)
@@ -26,6 +27,11 @@ for _ in $(seq 1 30); do
 done
 
 echo "$(basename "$APP" .app): ${RESULT:-timed out waiting for the probe page}"
+if [[ "$RESULT" == *'"compute":"ok"'* ]]; then
+  echo "WebGPU compute: OK"
+elif [[ "$RESULT" == *'"compute"'* ]]; then
+  echo "WebGPU compute: not working (see result above)"
+fi
 if [[ "$RESULT" == *"ANGLE Metal Renderer"* && "$RESULT" == *'"draw":"ok"'* ]]; then
   echo "OK: GPU acceleration is active and WebGL draws render."
 elif [[ "$RESULT" == *"ANGLE Metal Renderer"* ]]; then

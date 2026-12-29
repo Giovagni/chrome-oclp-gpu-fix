@@ -3,8 +3,8 @@
 **Brings back GPU acceleration in Google Chrome, Brave, Microsoft Edge, Opera and Electron apps on Intel Macs running macOS through [OpenCore Legacy Patcher](https://github.com/dortania/OpenCore-Legacy-Patcher).**
 
 Since Chromium 152, on Haswell/Broadwell Macs (Intel Iris / HD Graphics) `chrome://gpu` shows
-*"Software only, hardware acceleration disabled"*: WebGL off, video and scrolling on the CPU, fans spinning.
-This patch makes everything **Hardware accelerated** again. On a MacBook Pro 2013, CPU use on an animated page dropped from 160% to 32%.
+*"Software only, hardware acceleration disabled"*: WebGL and WebGPU off, video and scrolling on the CPU, fans spinning.
+This patch makes everything **Hardware accelerated** again, WebGPU compute included. On a MacBook Pro 2013, CPU use on an animated page dropped from 160% to 32%.
 
 ## Install
 
@@ -58,7 +58,6 @@ Supported browsers: Chrome (also Beta / Dev / Canary), Brave (also Beta / Nightl
 
 ## Known limits
 
-- **WebGPU compute** does not work (Metal compiler error on Haswell). WebGPU rendering and WebGL work.
 - Heavy WebGL pages are slow for the first few seconds while shaders compile.
 - A future Chrome version may need a patch update. If `chrome://gpu` goes back to "Software only", update with the command above or open an issue.
 
@@ -82,7 +81,7 @@ GLDisplayEGL::Initialize failed.
 Exiting GPU process due to errors during initialization
 ```
 
-### Four separate problems
+### Five separate problems
 
 | # | Problem | Fix in the shim |
 |---|---------|-----------------|
@@ -90,6 +89,7 @@ Exiting GPU process due to errors during initialization
 | 2 | ANGLE requires `-[MTLDevice supportsFamily:MTLGPUFamilyMac2]`. Haswell/Broadwell only report `Mac1`. | Answer `YES` for `MTLGPUFamilyMac2`; all other families are unchanged. |
 | 3 | OCLP installs a Monterey-era `Metal.framework` (3802). ANGLE checks the OS version (15.x), then calls `-[MTLCompileOptions setMathMode:]`, which that framework lacks. The GPU process aborts on the first shader link. | Add the missing `MTLCompileOptions` selectors at runtime. `mathMode` maps onto `fastMathEnabled`; tuning-only knobs become no-ops. |
 | 4 | The Monterey Metal compiler miscompiles byte unpacking (`unpack_snorm4x8_to_float`) of a `constant`-buffer value in a vertex function. ANGLE uses it in every WebGL vertex shader, so every triangle is degenerate: WebGL reports no error but draws nothing (e.g. black Google Maps satellite view). | Rewrite shader source before compilation to equivalent shift-based helpers, which compile correctly. |
+| 5 | The same compiler fails to build any compute pipeline whose kernel carries `[[max_total_threads_per_threadgroup(N)]]` ("Compiler encountered an internal error"). Dawn adds it to every WebGPU compute shader, so every WebGPU compute pipeline failed. | Strip the attribute from the shader source; it is only an occupancy hint. |
 
 ### How it is applied
 
@@ -103,7 +103,9 @@ Exiting GPU process due to errors during initialization
 ### Testing
 
 `./scripts/check.sh` (or `check.sh "/Applications/Brave Browser.app"`) starts the browser with a throwaway profile,
-draws a WebGL triangle and reads the pixel back. Stress tests (2000 WebGL draws/frame, Canvas 2D, CSS filters) ran with no
+draws a WebGL triangle and reads the pixel back, and runs a WebGPU compute pass and checks its result.
+A WebGPU parallel reduction (256-thread workgroups, workgroup memory, barriers, atomics) and the official
+"computeBoids" WebGPU sample also run correctly. Stress tests (2000 WebGL draws/frame, Canvas 2D, CSS filters) ran with no
 GPU process crashes or context loss. If a new Chromium calls more Metal API that OCLP lacks, the GPU log shows
 `unrecognized selector`: add it to `backfillCompileOptions()` in `src/legacy_metal_shim.m`.
 
