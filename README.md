@@ -45,6 +45,13 @@ Supported browsers: Chrome (also Beta / Dev / Canary), Brave (also Beta / Nightl
 - Heavy WebGL pages are slow for the first few seconds while shaders compile.
 - A future Chrome version may need a patch update. If `chrome://gpu` goes back to "Software only", update with the command above or open an issue.
 
+## Tip: lower CPU on YouTube
+
+Of the formats YouTube uses, Haswell/Broadwell GPUs decode only **H.264** in hardware. YouTube serves VP9 or AV1 by default, decoded on the CPU
+even with this patch. Install [enhanced-h264ify](https://chromewebstore.google.com/detail/omkfmpieigblcllmkgbflkikinpkodlk)
+(Chrome Web Store, works in Brave too) and block VP9 and AV1 to make YouTube use H.264: video decoding moves to the GPU,
+with much lower CPU use and quieter fans. Trade-off: YouTube offers H.264 only up to 1080p.
+
 <details>
 <summary><b>Technical details</b> — what was broken and how the patch works</summary>
 
