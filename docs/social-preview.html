@@ -1,0 +1,77 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Social preview</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --line: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --bad: #f85149;
+    --good: #3fb950;
+    --accent: #58a6ff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    background: radial-gradient(1200px 600px at 85% -10%, #1f2d44 0%, var(--bg) 55%);
+    color: var(--text);
+    font-family: -apple-system, "SF Pro Display", "Helvetica Neue", Arial, sans-serif;
+    padding: 64px 80px;
+    display: flex;
+    flex-direction: column;
+  }
+  .kicker {
+    font: 600 22px/1 "SF Mono", Menlo, monospace;
+    color: var(--accent);
+    letter-spacing: 0.02em;
+  }
+  h1 {
+    margin-top: 18px;
+    font-size: 58px;
+    line-height: 1.08;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+  }
+  .browsers { color: var(--muted); font-weight: 700; }
+  .panel {
+    margin-top: 44px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 26px 32px;
+    font: 500 27px/1.5 "SF Mono", Menlo, monospace;
+  }
+  .row { display: flex; gap: 18px; align-items: baseline; }
+  .label { color: var(--muted); width: 120px; flex: none; }
+  .before { color: var(--bad); text-decoration: line-through; text-decoration-thickness: 2px; opacity: 0.85; }
+  .after { color: var(--good); font-weight: 700; }
+  .arrow { color: var(--muted); padding-left: 138px; font-size: 24px; line-height: 1.2; }
+  .foot {
+    margin-top: auto;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 24px;
+    color: var(--muted);
+  }
+  .foot b { color: var(--text); font-weight: 600; }
+</style>
+</head>
+<body>
+  <div class="kicker">chrome-oclp-gpu-fix</div>
+  <h1>GPU acceleration is back on<br>OpenCore Legacy Patcher Macs</h1>
+  <div class="panel">
+    <div class="row"><span class="label">WebGL:</span><span class="before">Software only, hardware acceleration disabled</span></div>
+    <div class="arrow">↓</div>
+    <div class="row"><span class="label">WebGL:</span><span class="after">Hardware accelerated</span></div>
+  </div>
+  <div class="foot">
+    <span><b>Chrome · Brave · Edge · Opera · Electron</b> &nbsp;—&nbsp; Chromium 152+</span>
+    <span>Haswell / Broadwell · macOS 14–26</span>
+  </div>
+</body>
+</html>
