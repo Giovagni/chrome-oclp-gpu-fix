@@ -1,6 +1,7 @@
 #!/bin/bash
 # Patch (or restore) the helpers that host the GPU process in Chromium-based
-# browsers (Google Chrome, Brave, ...) so they load liblegacymetalshim.dylib.
+# browsers (Google Chrome, Brave, ...) and opted-in Electron apps (see
+# electron.sh) so they load liblegacymetalshim.dylib.
 #
 # Only the GPU-hosting helper bundles are touched. The browser executable and
 # its framework keep the vendor's signature; each patched helper is re-signed
@@ -8,7 +9,8 @@
 # restored verbatim by --uninstall.
 #
 # Usage: patch.sh [--uninstall] [--quiet] [path/to/Browser.app ...]
-#   With no app paths, every supported browser found in /Applications is handled.
+#   With no app paths, every supported browser found in /Applications is handled,
+#   plus the Electron apps listed by electron.sh.
 #
 # Safe to run while the browser is open: the helper executable is swapped with
 # an atomic rename, and an already-patched version is skipped. The change takes
@@ -42,11 +44,22 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
+# Electron apps are opt-in: scripts/electron.sh adds them to this list.
+ELECTRON_LIST="$SUPPORT/electron-apps.txt"
+# Electron 44 is the first release on Chromium 152, which dropped the OpenGL backend.
+# Older Electron apps still work on OpenGL, and the shim would push them onto Metal.
+MIN_ELECTRON=44
+
 APPS=("$@")
 if [[ ${#APPS[@]} -eq 0 ]]; then
   for name in "${KNOWN_APPS[@]}"; do
     [[ -d "/Applications/$name.app" ]] && APPS+=("/Applications/$name.app")
   done
+  if [[ -f "$ELECTRON_LIST" ]]; then
+    while IFS= read -r app; do
+      [[ -n "$app" && -d "$app" ]] && APPS+=("$app")
+    done <"$ELECTRON_LIST"
+  fi
 fi
 
 log() { [[ $QUIET == 1 ]] || echo "$@"; }
@@ -83,8 +96,96 @@ done
 
 changed=0
 
+# Electron apps: the GPU process may run in "<App> Helper" or "<App> Helper (GPU)".
+# The original executable moves to Contents/Resources/ under its own name (Electron
+# finds its other helpers from that name), and the launcher takes its place.
+patch_electron() {
+  local app="$1"
+  local fw="$app/Contents/Frameworks/Electron Framework.framework"
+  local appname version major
+  appname="$(basename "$app" .app)"
+  version="$(defaults read "$fw/Resources/Info.plist" CFBundleVersion 2>/dev/null || true)"
+  major="${version%%.*}"
+  if [[ ! "$major" =~ ^[0-9]+$ ]]; then
+    log "skip $app: unknown Electron version"
+    return
+  fi
+
+  local bundle name macos exe real saved marker ents
+  for bundle in "$app"/Contents/Frameworks/*" Helper.app" "$app"/Contents/Frameworks/*" Helper (GPU).app"; do
+    [[ -d "$bundle" ]] || continue
+    name="$(basename "$bundle" .app)"
+    macos="$bundle/Contents/MacOS"
+    exe="$macos/$name"
+    real="$bundle/Contents/Resources/$name"
+    saved="$BACKUP/$appname/electron-$version/$name.app"
+    marker="$BACKUP/$appname/electron-$version/$name.patched"
+
+    if [[ $MODE == uninstall ]]; then
+      [[ -f "$real" && -f "$macos/liblegacymetalshim.dylib" ]] || continue
+      if [[ -d "$saved" ]]; then
+        rm -rf "$bundle.restore" && ditto "$saved" "$bundle.restore"
+        rm -rf "$bundle" && mv "$bundle.restore" "$bundle"
+        echo "$(stamp) restored $appname (Electron $version)/$name (original signature)"
+      else
+        mv -f "$real" "$exe"
+        rm -f "$macos/liblegacymetalshim.dylib"
+        sign "$bundle"
+        echo "$(stamp) restored $appname (Electron $version)/$name (no backup; reinstall the app for its original signature)"
+      fi
+      rm -f "$marker"
+      changed=1
+      continue
+    fi
+
+    if ((major < MIN_ELECTRON)); then
+      log "skip $appname: Electron $version still has the OpenGL backend and works without this patch"
+      return
+    fi
+
+    if [[ -f "$real" && -f "$marker" && "$(cat "$marker")" == "$BUILD_ID" ]]; then
+      continue
+    fi
+
+    if [[ ! -f "$real" ]]; then
+      if [[ ! -d "$saved" ]]; then
+        mkdir -p "$(dirname "$saved")"
+        ditto "$bundle" "$saved"
+      fi
+      ents="$(mktemp)"
+      codesign -d --entitlements - --xml "$exe" >"$ents" 2>/dev/null || true
+      mkdir -p "$bundle/Contents/Resources"
+      rm -f "$real.tmp"
+      cp "$exe" "$real.tmp"
+      xattr -c "$real.tmp"
+      if [[ -s "$ents" ]]; then
+        sign --entitlements "$ents" "$real.tmp"
+      else
+        sign "$real.tmp"
+      fi
+      rm -f "$ents"
+      mv -f "$real.tmp" "$real"
+    fi
+
+    cp -f "$SHIM" "$macos/liblegacymetalshim.dylib.tmp"
+    mv -f "$macos/liblegacymetalshim.dylib.tmp" "$macos/liblegacymetalshim.dylib"
+    cp -f "$LAUNCHER" "$exe.tmp"
+    mv -f "$exe.tmp" "$exe"
+    xattr -cr "$bundle" 2>/dev/null || true
+    sign "$bundle"
+    mkdir -p "$(dirname "$marker")"
+    echo "$BUILD_ID" >"$marker"
+    echo "$(stamp) patched $appname (Electron $version)/$name"
+    changed=1
+  done
+}
+
 patch_app() {
   local app="$1"
+  if [[ -d "$app/Contents/Frameworks/Electron Framework.framework" ]]; then
+    patch_electron "$app"
+    return
+  fi
   local fwdir product
   fwdir=("$app"/Contents/Frameworks/*" Framework.framework")
   if [[ ${#fwdir[@]} -ne 1 ]]; then
@@ -173,5 +274,5 @@ done
 if [[ $MODE == uninstall ]]; then
   [[ $changed == 1 ]] || log "nothing to restore"
 else
-  [[ $changed == 1 ]] || log "already patched"
+  [[ $changed == 1 ]] || log "nothing to change"
 fi

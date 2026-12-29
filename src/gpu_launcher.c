@@ -1,10 +1,16 @@
 // gpu_launcher — stands in for a Chromium GPU-hosting helper (e.g. "Google Chrome
-// Helper (Aperitif)", "Brave Browser Helper (GPU)").
+// Helper (Aperitif)", "Brave Browser Helper (GPU)", "<App> Helper" in Electron).
 //
 // Sets DYLD_INSERT_LIBRARIES to the shim that sits next to this executable,
-// then execv()s the original helper ("<name>.real") with the same argv. execv
-// keeps the PID, so Chrome's mach rendezvous with the child is unaffected.
-// If anything is missing, it execs the original helper untouched.
+// then execv()s the original helper with the same argv. execv keeps the PID,
+// so the browser's mach rendezvous with the child is unaffected.
+//
+// Where the original helper lives:
+//   - Chrome/Brave: "<name>.real" next to this launcher.
+//   - Electron apps: "../Resources/<name>", i.e. under its original file name.
+//     Electron derives the paths of the other helpers from the executable's
+//     name, so a renamed ".real" helper makes it abort ("Unable to find helper app").
+// If the shim is missing, the original helper is exec'd untouched.
 
 #include <libgen.h>
 #include <limits.h>
@@ -23,13 +29,18 @@ int main(int argc, char *argv[]) {
   uint32_t size = sizeof(self);
   if (_NSGetExecutablePath(self, &size) != 0 || !realpath(self, resolved)) return 127;
 
+  char dir[PATH_MAX], base[PATH_MAX];
+  if (!dirname_r(resolved, dir) || !basename_r(resolved, base)) return 127;
+
   char real[PATH_MAX];
   if (snprintf(real, sizeof real, "%s%s", resolved, REAL_SUFFIX) >= (int)sizeof real) return 127;
+  if (access(real, X_OK) != 0 &&
+      snprintf(real, sizeof real, "%s/../Resources/%s", dir, base) >= (int)sizeof real) {
+    return 127;
+  }
 
-  char dir[PATH_MAX];
-  strlcpy(dir, resolved, sizeof dir);
   char shim[PATH_MAX];
-  if (snprintf(shim, sizeof shim, "%s/%s", dirname(dir), SHIM_NAME) < (int)sizeof shim &&
+  if (snprintf(shim, sizeof shim, "%s/%s", dir, SHIM_NAME) < (int)sizeof shim &&
       access(shim, R_OK) == 0) {
     setenv("DYLD_INSERT_LIBRARIES", shim, 1);
   }

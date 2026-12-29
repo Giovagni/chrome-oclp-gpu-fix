@@ -1,6 +1,6 @@
 # chrome-oclp-gpu-fix
 
-**Brings back GPU acceleration in Google Chrome and Brave on Intel Macs running macOS through [OpenCore Legacy Patcher](https://github.com/dortania/OpenCore-Legacy-Patcher).**
+**Brings back GPU acceleration in Google Chrome, Brave and Electron apps on Intel Macs running macOS through [OpenCore Legacy Patcher](https://github.com/dortania/OpenCore-Legacy-Patcher).**
 
 Since Chromium 152, on Haswell/Broadwell Macs (Intel Iris / HD Graphics) `chrome://gpu` shows
 *"Software only, hardware acceleration disabled"*: WebGL off, video and scrolling on the CPU, fans spinning.
@@ -27,6 +27,22 @@ The patch re-applies itself automatically when Chrome or Brave update.
 **Update:** `cd ~/chrome-oclp-gpu-fix && git pull && ./scripts/install.sh`
 **Uninstall:** `cd ~/chrome-oclp-gpu-fix && ./scripts/uninstall.sh` (restores the original browser files)
 
+## Electron apps (optional)
+
+Desktop apps built on **Electron 44 or later** (Chromium 152+) lose GPU acceleration on these Macs too:
+WebGL fails and everything is drawn on the CPU. Electron apps are never patched automatically; add the ones you need:
+
+```bash
+cd ~/chrome-oclp-gpu-fix
+./scripts/electron.sh add "/Applications/Some App.app"     # patch it and keep it patched after updates
+./scripts/electron.sh list
+./scripts/electron.sh remove "/Applications/Some App.app"  # restore the original
+```
+
+Then quit the app with **Cmd+Q** and reopen it. Apps on Electron 43 or older still have the OpenGL backend and already
+use the GPU; `add` refuses them, because forcing them onto Metal would make things worse.
+Tested with the official Electron 45.8.2 runtime (Chromium 156): GPU compositing, WebGL and WebGPU enabled, WebGL draws verified.
+
 ## Compatibility
 
 | Tested on | macOS / OCLP | Browsers |
@@ -38,7 +54,7 @@ The patch re-applies itself automatically when Chrome or Brave update.
 
 Should also work on other Haswell/Broadwell Macs on Sonoma or Sequoia: MacBook Pro 11,1–11,4 / 12,1, MacBook Air 6,x / 7,x,
 iMac 14,1 / 16,x. Not tested yet: [reports are welcome](https://github.com/Giovagni/chrome-oclp-gpu-fix/issues/new?template=compatibility-report.yml).
-Supported browsers: Chrome (also Beta / Dev / Canary), Brave (also Beta / Nightly). Chromium is detected but untested.
+Supported browsers: Chrome (also Beta / Dev / Canary), Brave (also Beta / Nightly). Chromium is detected but untested. Electron apps: Electron 44+ via `electron.sh`.
 
 ## Known limits
 
@@ -78,6 +94,7 @@ Exiting GPU process due to errors during initialization
 ### How it is applied
 
 - `<Browser> Helper (GPU)`, `(Aperitif)` and `(Aperitif GPU)` host the GPU process (Chromium 159 uses Aperitif). Each executable is renamed to `….real` and replaced by a tiny launcher that sets `DYLD_INSERT_LIBRARIES` to the shim and `execv`s the original.
+- In Electron apps the GPU process runs in `<App> Helper` (or `<App> Helper (GPU)`). Electron locates its helpers from the executable's own name, so a renamed `….real` makes it abort with "Unable to find helper app"; there the original executable is moved to the helper's `Contents/Resources/` under its original name instead, and the launcher execs it from there. The app's main executable keeps its signature.
 - Only those helper bundles are re-signed (ad hoc) so `dyld` accepts the shim. The browser executable and framework keep the vendor's signature; Keychain items and the profile are untouched.
 - The shim does nothing outside a `--type=gpu-process` process, and removes `DYLD_INSERT_LIBRARIES` from its environment so nothing it spawns inherits it.
 - Original helpers are backed up per browser and version; `uninstall.sh` restores them byte for byte.
