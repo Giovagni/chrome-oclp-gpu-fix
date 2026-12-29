@@ -180,6 +180,28 @@ patch_electron() {
     echo "$(stamp) patched $appname (Electron $version)/$name"
     changed=1
   done
+  [[ $MODE == install ]] && prune_backups "$BACKUP/$appname" '^electron-' "electron-$version"
+  return 0
+}
+
+# Delete backups of versions that are no longer installed. Each browser update adds
+# a new version folder (and a backup); Brave's helpers alone take about 60 MB per
+# version, so stale backups would otherwise pile up. Uninstall only needs backups
+# of versions that are still present.
+prune_backups() {
+  local dir="$1" keep_pattern="$2" d
+  shift 2
+  [[ -d "$dir" ]] || return 0
+  for d in "$dir"/*/; do
+    d="${d%/}"
+    [[ "$(basename "$d")" =~ $keep_pattern ]] || continue
+    local present=0 v
+    for v in "$@"; do [[ "$(basename "$d")" == "$v" ]] && present=1; done
+    if [[ $present == 0 ]]; then
+      rm -rf "$d"
+      log "removed backup of $(basename "$dir") $(basename "$d") (version no longer installed)"
+    fi
+  done
 }
 
 # Chromium major version of a browser framework version folder. Chrome, Brave and
@@ -213,10 +235,12 @@ patch_app() {
   product="$(basename "${fwdir[0]}" " Framework.framework")"
 
   local vdir version suffix name bundle macos exe saved marker ents
+  local installed=()
   for vdir in "${fwdir[0]}"/Versions/*/; do
     vdir="${vdir%/}"
     [[ -L "$vdir" ]] && continue  # "Current" symlink
     version="$(basename "$vdir")"
+    installed+=("$version")
     local suffixes=("${HELPER_SUFFIXES[@]}")
     # Browsers without the Aperitif helpers (e.g. Opera) run the GPU process in the
     # generic "<product> Helper".
@@ -292,6 +316,9 @@ patch_app() {
       changed=1
     done
   done
+  if [[ $MODE == install && ${#installed[@]} -gt 0 ]]; then
+    prune_backups "$BACKUP/$product" '^[0-9]' "${installed[@]}"
+  fi
 }
 
 for app in "${APPS[@]}"; do
