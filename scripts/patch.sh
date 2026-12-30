@@ -234,6 +234,13 @@ patch_app() {
   fi
   product="$(basename "${fwdir[0]}" " Framework.framework")"
 
+  # Backups are kept per app, not per framework: Chrome Beta/Dev/Canary use the same
+  # "Google Chrome Framework" as Chrome (and Edge channels share theirs), so a shared
+  # folder would let each channel prune the other's backups as "no longer installed".
+  local appname bdir
+  appname="$(basename "$app" .app)"
+  bdir="$BACKUP/$appname"
+
   local vdir version suffix name bundle macos exe saved marker ents
   local installed=()
   for vdir in "${fwdir[0]}"/Versions/*/; do
@@ -250,7 +257,7 @@ patch_app() {
       cmajor="$(chromium_major "$vdir" "$product" "$version")"
       if [[ "$cmajor" =~ ^[0-9]+$ ]] && ((cmajor < 152)); then
         # Chromium < 152 still has the OpenGL backend and already uses the GPU.
-        log "skip $product $version: Chromium $cmajor still has the OpenGL backend and works without this patch"
+        log "skip $appname $version: Chromium $cmajor still has the OpenGL backend and works without this patch"
         continue
       fi
     fi
@@ -260,20 +267,20 @@ patch_app() {
       macos="$bundle/Contents/MacOS"
       exe="$macos/$name"
       [[ -f "$exe" ]] || continue
-      saved="$BACKUP/$product/$version/$name.app"
-      marker="$BACKUP/$product/$version/$name.patched"
+      saved="$bdir/$version/$name.app"
+      marker="$bdir/$version/$name.patched"
 
       if [[ $MODE == uninstall ]]; then
         [[ -f "$exe.real" ]] || continue
         if [[ -d "$saved" ]]; then
           rm -rf "$bundle.restore" && ditto "$saved" "$bundle.restore"
           rm -rf "$bundle" && mv "$bundle.restore" "$bundle"
-          echo "$(stamp) restored $product $version/$suffix (original signature)"
+          echo "$(stamp) restored $appname $version/$suffix (original signature)"
         else
           mv -f "$exe.real" "$exe"
           rm -f "$macos/liblegacymetalshim.dylib"
           sign "$bundle"
-          echo "$(stamp) restored $product $version/$suffix (no backup; reinstall the browser for its original signature)"
+          echo "$(stamp) restored $appname $version/$suffix (no backup; reinstall the browser for its original signature)"
         fi
         rm -f "$marker"
         changed=1
@@ -312,14 +319,36 @@ patch_app() {
       sign "$bundle"
       mkdir -p "$(dirname "$marker")"
       echo "$BUILD_ID" >"$marker"
-      echo "$(stamp) patched $product $version/$suffix"
+      echo "$(stamp) patched $appname $version/$suffix"
       changed=1
     done
   done
   if [[ $MODE == install && ${#installed[@]} -gt 0 ]]; then
-    prune_backups "$BACKUP/$product" '^[0-9]' "${installed[@]}"
+    prune_backups "$bdir" '^[0-9]' "${installed[@]}"
   fi
 }
+
+# Up to v1.5.0 a side-by-side channel (e.g. Chrome Beta) stored its backups under
+# the framework's product name ("Google Chrome"). Move them to the channel's own
+# folder before any app prunes its backups, unless that version is also installed
+# in the main app (then the backup belongs to the main app).
+for app in "${APPS[@]}"; do
+  fwdir=("$app"/Contents/Frameworks/*" Framework.framework")
+  [[ ${#fwdir[@]} -eq 1 && "${fwdir[0]}" != *"/Electron Framework.framework" ]] || continue
+  product="$(basename "${fwdir[0]}" " Framework.framework")"
+  appname="$(basename "$app" .app)"
+  [[ "$appname" != "$product" ]] || continue
+  for vdir in "${fwdir[0]}"/Versions/*/; do
+    vdir="${vdir%/}"
+    [[ -L "$vdir" ]] && continue
+    version="$(basename "$vdir")"
+    if [[ -d "$BACKUP/$product/$version" && ! -d "$BACKUP/$appname/$version" &&
+          ! -d "/Applications/$product.app/Contents/Frameworks/$product Framework.framework/Versions/$version" ]]; then
+      mkdir -p "$BACKUP/$appname"
+      mv "$BACKUP/$product/$version" "$BACKUP/$appname/$version"
+    fi
+  done
+done
 
 for app in "${APPS[@]}"; do
   if [[ -d "$app" ]]; then
