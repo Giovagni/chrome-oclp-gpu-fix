@@ -47,7 +47,7 @@ Tested with the official Electron 45.8.2 runtime (Chromium 156): GPU compositing
 
 | Tested on | macOS / OCLP | Browsers |
 |---|---|---|
-| MacBook Pro 11,1 (late 2013, Iris 5100) | Sequoia 15.8.3, OCLP 2.5.1 | Chrome 159, Brave 1.101, Edge 159, Opera 142, Vivaldi 8.3, Electron 45 |
+| MacBook Pro 11,1 (late 2013, Iris 5100) | Sequoia 15.8.3, OCLP 2.5.1 | Chrome 159, Chrome Beta 161, Brave 1.101, Brave Beta 1.103 (Chromium 160), Edge 159, Opera 142, Vivaldi 8.3, Electron 45 |
 | Mac mini 7,1 (late 2014) — user report | Sequoia 15.8.0, OCLP 2.5.1 | Brave 1.101 |
 | MacBook Pro 11,5 (mid 2015, Iris Pro 5200 + AMD) — user report | Sequoia 15.8.5, OCLP 3.0.0 | Chrome |
 | iMac 11,1 (2009) with an upgraded AMD Radeon Pro WX 3200 (Polaris) — user report | Tahoe 26, OpenCore + OCLP-style root patches | Chrome 159 |
