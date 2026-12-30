@@ -33,7 +33,7 @@ if [[ ${#WATCH_APPS[@]} -eq 0 ]]; then
   for name in "Google Chrome" "Google Chrome Beta" "Google Chrome Dev" "Google Chrome Canary" \
               "Brave Browser" "Brave Browser Beta" "Brave Browser Nightly" \
               "Microsoft Edge" "Microsoft Edge Beta" "Microsoft Edge Dev" "Microsoft Edge Canary" \
-              "Opera" "Opera Beta" "Opera Developer" "Chromium"; do
+              "Opera" "Opera Beta" "Opera Developer" "Vivaldi" "Vivaldi Snapshot" "Chromium"; do
     [[ -d "/Applications/$name.app" ]] && WATCH_APPS+=("/Applications/$name.app")
   done
 fi

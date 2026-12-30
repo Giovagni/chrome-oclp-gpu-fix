@@ -29,6 +29,7 @@ KNOWN_APPS=(
   "Brave Browser" "Brave Browser Beta" "Brave Browser Nightly"
   "Microsoft Edge" "Microsoft Edge Beta" "Microsoft Edge Dev" "Microsoft Edge Canary"
   "Opera" "Opera Beta" "Opera Developer"
+  "Vivaldi" "Vivaldi Snapshot"
   "Chromium"
 )
 # Helper variants that can host --type=gpu-process (prefixed with the product name).
@@ -217,6 +218,12 @@ chromium_major() {
   fi
   ua="$(strings -n 14 "$vdir/$product Framework" 2>/dev/null |
     grep -oE 'Chrome/[0-9]{2,3}\.0\.[0-9]{4}\.[0-9]+' | sed 's#Chrome/##' | sort -t. -k1,1n | tail -1 || true)"
+  if [[ -z "$ua" && "$product" == Vivaldi* ]]; then
+    # Vivaldi has no "Chrome/" user-agent string in its framework, only the bare
+    # Chromium version (e.g. 156.0.8078.164 in Vivaldi 8.3).
+    ua="$(strings -n 12 "$vdir/$product Framework" 2>/dev/null |
+      grep -oE '^1[0-9]{2}\.0\.[0-9]{4}\.[0-9]+$' | sort -t. -k1,1n | tail -1 || true)"
+  fi
   echo "${ua%%.*}"
 }
 
@@ -250,8 +257,11 @@ patch_app() {
     installed+=("$version")
     local suffixes=("${HELPER_SUFFIXES[@]}")
     # Browsers without the Aperitif helpers (e.g. Opera) run the GPU process in the
-    # generic "<product> Helper".
-    [[ -d "$vdir/Helpers/$product Helper (Aperitif).app" ]] || suffixes+=("Helper")
+    # generic "<product> Helper". Vivaldi ships the Aperitif helpers but still starts
+    # the GPU process in the generic one.
+    if [[ ! -d "$vdir/Helpers/$product Helper (Aperitif).app" || "$product" == Vivaldi* ]]; then
+      suffixes+=("Helper")
+    fi
     if [[ $MODE == install ]]; then
       local cmajor
       cmajor="$(chromium_major "$vdir" "$product" "$version")"
