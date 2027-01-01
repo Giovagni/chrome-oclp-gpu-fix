@@ -19,10 +19,17 @@ trap '[[ -n "$PID" ]] && kill "$PID" 2>/dev/null; sleep 1; rm -rf "$PROFILE"' EX
   "file://$ROOT/tests/webgl_probe.html" >/dev/null 2>&1 &
 PID=$!
 
+PROBE="file://$ROOT/tests/webgl_probe.html"
 RESULT=""
-for _ in $(seq 1 30); do
-  RESULT=$(curl -s "localhost:$PORT/json" | grep -o 'RES [^"]*' | head -1 | sed 's/&quot;/"/g' || true)
+for i in $(seq 1 30); do
+  TARGETS=$(curl -s "localhost:$PORT/json" || true)
+  RESULT=$(echo "$TARGETS" | grep -o 'RES [^"]*' | head -1 | sed 's/&quot;/"/g' || true)
   [[ -n "$RESULT" ]] && break
+  # Some browsers (e.g. Cra) ignore a URL on the command line: open the probe
+  # through the DevTools endpoint instead.
+  if ((i >= 5)) && [[ -n "$TARGETS" && "$TARGETS" != *webgl_probe.html* ]]; then
+    curl -s -X PUT "localhost:$PORT/json/new?$PROBE" >/dev/null || true
+  fi
   sleep 1
 done
 

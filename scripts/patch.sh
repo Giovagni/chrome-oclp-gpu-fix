@@ -9,8 +9,12 @@
 # restored verbatim by --uninstall.
 #
 # Usage: patch.sh [--uninstall] [--quiet] [path/to/Browser.app ...]
+#        patch.sh --list
 #   With no app paths, every supported browser found in /Applications is handled,
-#   plus the Electron apps listed by electron.sh.
+#   plus the Electron apps listed by electron.sh and any other browser that was
+#   patched by path before (so it is re-patched after its updates too).
+#   Patching a browser by path remembers it; --uninstall with its path forgets it.
+#   --list prints the apps a run without paths would handle.
 #
 # Safe to run while the browser is open: the helper executable is swapped with
 # an atomic rename, and an already-patched version is skipped. The change takes
@@ -30,7 +34,7 @@ KNOWN_APPS=(
   "Microsoft Edge" "Microsoft Edge Beta" "Microsoft Edge Dev" "Microsoft Edge Canary"
   "Opera" "Opera Beta" "Opera Developer"
   "Vivaldi" "Vivaldi Snapshot"
-  "Chromium"
+  "Chromium" "Cra" "Helium"
 )
 # Helper variants that can host --type=gpu-process (prefixed with the product name).
 HELPER_SUFFIXES=("Helper (GPU)" "Helper (Aperitif)" "Helper (Aperitif GPU)")
@@ -41,6 +45,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --uninstall) MODE=uninstall ;;
     --quiet) QUIET=1 ;;
+    --list) MODE=list ;;
     -*) echo "unknown option $1" >&2; exit 64 ;;
     *) break ;;
   esac
@@ -53,16 +58,40 @@ ELECTRON_LIST="$SUPPORT/electron-apps.txt"
 # Older Electron apps still work on OpenGL, and the shim would push them onto Metal.
 MIN_ELECTRON=44
 
-APPS=("$@")
-if [[ ${#APPS[@]} -eq 0 ]]; then
-  for name in "${KNOWN_APPS[@]}"; do
-    [[ -d "/Applications/$name.app" ]] && APPS+=("/Applications/$name.app")
+# Other Chromium browsers patched by path (e.g. patch.sh "/Applications/Some Browser.app").
+EXTRA_LIST="$SUPPORT/extra-apps.txt"
+
+add_app() {
+  local a
+  for a in ${APPS[@]+"${APPS[@]}"}; do [[ "$a" == "$1" ]] && return; done
+  APPS+=("$1")
+}
+
+EXPLICIT=0
+APPS=()
+if [[ $# -gt 0 ]]; then
+  EXPLICIT=1
+  for app in "$@"; do
+    app="${app%/}"
+    # Absolute path, so the remembered entry works from any directory.
+    [[ -d "$app" ]] && app="$(cd "$app" && pwd)"
+    add_app "$app"
   done
-  if [[ -f "$ELECTRON_LIST" ]]; then
+else
+  for name in "${KNOWN_APPS[@]}"; do
+    [[ -d "/Applications/$name.app" ]] && add_app "/Applications/$name.app"
+  done
+  for list in "$ELECTRON_LIST" "$EXTRA_LIST"; do
+    [[ -f "$list" ]] || continue
     while IFS= read -r app; do
-      [[ -n "$app" && -d "$app" ]] && APPS+=("$app")
-    done <"$ELECTRON_LIST"
-  fi
+      [[ -n "$app" && -d "$app" ]] && add_app "$app"
+    done <"$list"
+  done
+fi
+
+if [[ $MODE == list ]]; then
+  for app in ${APPS[@]+"${APPS[@]}"}; do echo "$app"; done
+  exit 0
 fi
 
 log() { [[ $QUIET == 1 ]] || echo "$@"; }
@@ -360,9 +389,34 @@ for app in "${APPS[@]}"; do
   done
 done
 
+# A browser patched by path is remembered so later runs (the background agent)
+# re-patch it after its updates; uninstalling it by path forgets it. Electron apps
+# have their own list (electron.sh), and browsers found automatically need no entry.
+remember_app() {
+  local app="$1" name
+  for name in "${KNOWN_APPS[@]}"; do [[ "$app" == "/Applications/$name.app" ]] && return; done
+  [[ -f "$EXTRA_LIST" ]] && grep -qxF "$app" "$EXTRA_LIST" && return
+  mkdir -p "$SUPPORT"
+  echo "$app" >>"$EXTRA_LIST"
+  log "$(basename "$app" .app) will also be re-patched automatically after its updates"
+}
+forget_app() {
+  [[ -f "$EXTRA_LIST" ]] || return 0
+  grep -vxF "$1" "$EXTRA_LIST" >"$EXTRA_LIST.tmp" || true
+  mv -f "$EXTRA_LIST.tmp" "$EXTRA_LIST"
+}
+
 for app in "${APPS[@]}"; do
   if [[ -d "$app" ]]; then
     patch_app "$app"
+    if [[ $EXPLICIT == 1 ]]; then
+      if [[ $MODE == uninstall ]]; then
+        forget_app "$app"
+      elif [[ ! -d "$app/Contents/Frameworks/Electron Framework.framework" ]]; then
+        fw=("$app"/Contents/Frameworks/*" Framework.framework")
+        [[ ${#fw[@]} -eq 1 ]] && remember_app "$app"
+      fi
+    fi
   else
     echo "not found: $app" >&2
   fi
