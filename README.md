@@ -52,7 +52,7 @@ Tested with the official Electron 45.8.2 runtime (Chromium 156): GPU compositing
 | MacBook Pro 11,5 (mid 2015, Iris Pro 5200 + AMD) — user report | Sequoia 15.8.5, OCLP 3.0.0 | Chrome |
 | MacBook Pro 11,5 (mid 2015, Iris Pro 5200 + AMD) — user report | OCLP 3.0.0 RC6 | Chrome, Vivaldi |
 | MacBook Pro 11,3 (late 2013 / mid 2014, Iris Pro 5200 + GT 750M) — user report | — | Chrome 159 |
-| Mac with Iris Pro 6200 (Broadwell) — user report | Tahoe 26.7.4, OCLP 3.0.0 RC6 nightly | Chrome 159 |
+| iMac16,2 (21.5" Late 2015, Iris Pro 6200, Broadwell) — user report | Tahoe 26.7.4, OCLP 3.0.0 RC6 nightly | Chrome 159, Cra (v1.5.2) |
 | MacBook Pro 10,1 (mid 2012, HD 4000 + GT 650M) — user report | Tahoe 26.7.5, OCLP 3.0.0 RC6 | Brave 159 (see Known limits) |
 | MacBook Pro 10,1 (mid 2012, HD 4000 + GT 650M) — user report | — | Helium |
 | Mac mini 6,1 (late 2012, HD 4000) — user report | Ventura | Chrome 159 |
