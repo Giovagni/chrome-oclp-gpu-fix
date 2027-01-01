@@ -2,7 +2,7 @@
 
 **Brings back GPU acceleration in Google Chrome, Brave, Microsoft Edge, Opera, Vivaldi and Electron apps on Intel Macs running macOS through [OpenCore Legacy Patcher](https://github.com/dortania/OpenCore-Legacy-Patcher).**
 
-Since Chromium 152, on Haswell/Broadwell Macs (Intel Iris / HD Graphics) `chrome://gpu` shows
+Since Chromium 152, on Ivy Bridge, Haswell and Broadwell Macs (Intel Iris / HD Graphics, and their NVIDIA Kepler / AMD companions) `chrome://gpu` shows
 *"Software only, hardware acceleration disabled"*: WebGL and WebGPU off, video and scrolling on the CPU, fans spinning.
 This patch makes everything **Hardware accelerated** again, WebGPU compute included. On a MacBook Pro 2013, CPU use on an animated page dropped from 160% to 32%.
 
@@ -51,15 +51,23 @@ Tested with the official Electron 45.8.2 runtime (Chromium 156): GPU compositing
 | Mac mini 7,1 (late 2014) — user report | Sequoia 15.8.0, OCLP 2.5.1 | Brave 1.101 |
 | MacBook Pro 11,5 (mid 2015, Iris Pro 5200 + AMD) — user report | Sequoia 15.8.5, OCLP 3.0.0 | Chrome |
 | MacBook Pro 11,5 (mid 2015, Iris Pro 5200 + AMD) — user report | OCLP 3.0.0 RC6 | Chrome, Vivaldi |
+| MacBook Pro 11,3 (late 2013 / mid 2014, Iris Pro 5200 + GT 750M) — user report | — | Chrome 159 |
+| Mac with Iris Pro 6200 (Broadwell) — user report | Tahoe 26.7.4, OCLP 3.0.0 RC6 nightly | Chrome 159 |
+| MacBook Pro 10,1 (mid 2012, HD 4000 + GT 650M) — user report | Tahoe 26.7.5, OCLP 3.0.0 RC6 | Brave 159 (see Known limits) |
+| MacBook Pro 10,1 (mid 2012, HD 4000 + GT 650M) — user report | — | Helium |
+| Mac mini 6,1 (late 2012, HD 4000) — user report | Ventura | Chrome 159 |
+| MacBook Pro 9,1 (mid 2012, HD 4000 + GT 650M) — user report | Ventura | Chrome 159 |
 | iMac 11,1 (2009) with an upgraded AMD Radeon Pro WX 3200 (Polaris) — user report | Tahoe 26, OpenCore + OCLP-style root patches | Chrome 159 |
 
-Should also work on other Haswell/Broadwell Macs on Sonoma, Sequoia or Tahoe: MacBook Pro 11,1–11,4 / 12,1, MacBook Air 6,x / 7,x,
-iMac 14,1 / 16,x. Not tested yet: [reports are welcome](https://github.com/Giovagni/chrome-oclp-gpu-fix/issues/new?template=compatibility-report.yml).
-Supported browsers: Chrome (also Beta / Dev / Canary), Brave (also Beta / Nightly), Microsoft Edge (also Beta / Dev / Canary), Opera (also Beta / Developer), Vivaldi (also Snapshot). Chromium is detected but untested. Browser versions older than Chromium 152 still have the OpenGL backend and are skipped. Other Chromium browsers (Arc, …) are not patched automatically; you can try `./scripts/patch.sh "/Applications/Name.app"` (untested, `--uninstall` reverts it). Electron apps: Electron 44+ via `electron.sh`.
+Should also work on other Ivy Bridge, Haswell and Broadwell Macs on Ventura, Sequoia or Tahoe: MacBook Pro 9,x / 10,x / 11,x / 12,1, MacBook Air 5,x / 6,x / 7,x,
+iMac 13,x / 14,x / 16,x, Mac mini 6,x / 7,1. Sonoma has open problem reports (see Known limits). Not tested yet: [reports are welcome](https://github.com/Giovagni/chrome-oclp-gpu-fix/issues/new?template=compatibility-report.yml).
+Supported browsers: Chrome (also Beta / Dev / Canary), Brave (also Beta / Nightly), Microsoft Edge (also Beta / Dev / Canary), Opera (also Beta / Developer), Vivaldi (also Snapshot), Helium, Cra. Chromium is detected but untested. Browser versions older than Chromium 152 still have the OpenGL backend and are skipped. Other Chromium browsers are not patched automatically; you can try `./scripts/patch.sh "/Applications/Name.app"` (untested). A browser patched this way is remembered and re-patched after its updates too; `./scripts/patch.sh --uninstall "/Applications/Name.app"` reverts it and forgets it. Electron apps: Electron 44+ via `electron.sh`.
 
 ## Known limits
 
 - Heavy WebGL pages are slow for the first few seconds while shaders compile.
+- **Sonoma:** two users on Sonoma (MacBook Pro 11,1 and 11,5) report it doesn't work yet; on the 11,5 (14.8.10, OCLP 2.5.1) the GPU log shows `Failed to create MTLSharedEvent`. Being investigated in [#3](https://github.com/Giovagni/chrome-oclp-gpu-fix/issues/3); the same two models work on Sequoia.
+- **Ivy Bridge on Tahoe:** one user reports that the full YouTube site stutters (embedded YouTube, Vimeo and local files are smooth). Other Chromium WebGL patches show the same, so it looks like a driver issue rather than this patch.
 - A future Chrome version may need a patch update. If `chrome://gpu` goes back to "Software only", update with the command above or open an issue.
 
 ## Tip: lower CPU on YouTube
@@ -99,11 +107,12 @@ Exiting GPU process due to errors during initialization
 - Only those helper bundles are re-signed (ad hoc) so `dyld` accepts the shim. The browser executable and framework keep the vendor's signature; Keychain items and the profile are untouched.
 - The shim does nothing outside a `--type=gpu-process` process, and removes `DYLD_INSERT_LIBRARIES` from its environment so nothing it spawns inherits it.
 - Original helpers are backed up per browser and version; `uninstall.sh` restores them byte for byte.
-- A LaunchAgent re-patches when a browser updates or is installed (it watches `/Applications` and each browser's versions folder, plus every 30 minutes).
+- A LaunchAgent re-patches when a browser updates or is installed (it watches `/Applications` and each browser's versions folder, including browsers patched by path, plus every 30 minutes).
 
 ### Testing
 
-`./scripts/check.sh` (or `check.sh "/Applications/Brave Browser.app"`) starts the browser with a throwaway profile,
+`./scripts/check.sh` (or `check.sh "/Applications/Brave Browser.app"`) starts the browser with a throwaway profile
+(opening the test page through the DevTools endpoint if the browser ignores a URL on the command line, as Cra does),
 draws a WebGL triangle and reads the pixel back, and runs a WebGPU compute pass and checks its result.
 A WebGPU parallel reduction (256-thread workgroups, workgroup memory, barriers, atomics) and the official
 "computeBoids" WebGPU sample also run correctly. Stress tests (2000 WebGL draws/frame, Canvas 2D, CSS filters) ran with no
@@ -114,12 +123,12 @@ GPU process crashes or context loss. If a new Chromium calls more Metal API that
 
 ## Search keywords
 
-Chrome / Brave / Microsoft Edge / Opera / Vivaldi / Chromium / Electron 44+ apps (Chromium 152, 153 … 159+) on OCLP-patched Intel Macs: `chrome://gpu` / `brave://gpu` / `edge://gpu` / `opera://gpu` / `vivaldi://gpu` showing
+Chrome / Brave / Microsoft Edge / Opera / Vivaldi / Helium / Cra / Chromium / Electron 44+ apps (Chromium 152, 153 … 159+) on OCLP-patched Intel Macs: `chrome://gpu` / `brave://gpu` / `edge://gpu` / `opera://gpu` / `vivaldi://gpu` showing
 *Canvas: Software only, hardware acceleration disabled*, *WebGL: Software only*, *WebGPU: Disabled*,
 `GLDisplayEGL::Initialize failed`, `Initialization of all (1) EGL display types failed`,
 `Exiting GPU process due to errors during initialization`, `-[MTLCompileOptionsInternal setMathMode:]: unrecognized selector`.
-MacBook Pro 2013 / 2014 / 2015, MacBook Air 2013–2015, iMac 2013 / 2015, Mac mini 2014; macOS Sonoma 14 / Sequoia 15;
-OpenCore Legacy Patcher; Intel Haswell / Broadwell, Iris 5100 / Iris Pro 5200 / Iris 6100 / HD 5000 / HD 6000; ANGLE Metal backend.
+MacBook Pro 2012 / 2013 / 2014 / 2015, MacBook Air 2012–2015, iMac 2012 / 2013 / 2015, Mac mini 2012 / 2014; macOS Ventura 13 / Sonoma 14 / Sequoia 15 / Tahoe 26;
+OpenCore Legacy Patcher; Intel Ivy Bridge / Haswell / Broadwell, HD 4000 / Iris 5100 / Iris Pro 5200 / Iris 6100 / Iris Pro 6200 / HD 5000 / HD 6000; NVIDIA Kepler GT 650M; ANGLE Metal backend.
 
 ---
 
