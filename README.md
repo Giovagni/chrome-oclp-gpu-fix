@@ -56,7 +56,7 @@ Tested with the official Electron 45.8.2 runtime (Chromium 156): GPU compositing
 | MacBook Pro 10,1 (mid 2012, HD 4000 + GT 650M) — user report | Tahoe 26.7.5, OCLP 3.0.0 RC6 | Brave 159 (see Known limits) |
 | MacBook Pro 10,1 (mid 2012, HD 4000 + GT 650M) — user report | — | Helium |
 | Mac mini 6,1 (late 2012, HD 4000) — user report | Ventura | Chrome 159 |
-| MacBook Pro 9,1 (mid 2012, HD 4000 + GT 650M) — user report | Ventura | Chrome 159 |
+| MacBook Pro 9,1 (mid 2012, HD 4000 + GT 650M) — user report | Ventura | Chrome 159 on the HD 4000 (forced onto the GT 650M, the GPU shows as disabled) |
 | iMac 11,1 (2009) with an upgraded AMD Radeon Pro WX 3200 (Polaris) — user report | Tahoe 26, OpenCore + OCLP-style root patches | Chrome 159 |
 
 Should also work on other Ivy Bridge, Haswell and Broadwell Macs on Ventura, Sequoia or Tahoe: MacBook Pro 9,x / 10,x / 11,x / 12,1, MacBook Air 5,x / 6,x / 7,x,
@@ -66,7 +66,7 @@ Supported browsers: Chrome (also Beta / Dev / Canary), Brave (also Beta / Nightl
 ## Known limits
 
 - Heavy WebGL pages are slow for the first few seconds while shaders compile.
-- **Sonoma:** two users on Sonoma (MacBook Pro 11,1 and 11,5) report it doesn't work yet; on the 11,5 (14.8.10, OCLP 2.5.1) the GPU log shows `Failed to create MTLSharedEvent`. Being investigated in [#3](https://github.com/Giovagni/chrome-oclp-gpu-fix/issues/3); the same two models work on Sequoia.
+- **Sonoma:** doesn't work yet (reports from MacBook Pro 9,1, 11,1, 11,5 and Mac mini 7,1 on OCLP 2.5.1; the same models work on Ventura or Sequoia). The GPU log shows `Failed to create MTLSharedEvent`: on Sonoma, the Metal that OCLP 2.5.1 installs can't create shared events, even outside Chrome. A workaround is being tested in [#3](https://github.com/Giovagni/chrome-oclp-gpu-fix/issues/3).
 - **Ivy Bridge on Tahoe:** one user reports that the full YouTube site stutters (embedded YouTube, Vimeo and local files are smooth). Other Chromium WebGL patches show the same, so it looks like a driver issue rather than this patch.
 - A future Chrome version may need a patch update. If `chrome://gpu` goes back to "Software only", update with the command above or open an issue.
 
