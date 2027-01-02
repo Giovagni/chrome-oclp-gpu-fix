@@ -24,6 +24,10 @@ cd ~/chrome-oclp-gpu-fix && ./scripts/install.sh
 
 The patch re-applies itself automatically when the browser updates.
 
+If it says a browser is **owned by another user** (Chrome installed system-wide is owned by root), run the
+`sudo chown -R "$(whoami)" "/Applications/Google Chrome.app"` it prints, then `./scripts/install.sh` again.
+A system-wide Chrome update can make it root-owned again; `./scripts/check.sh` tells you if acceleration is gone.
+
 **Update:** `cd ~/chrome-oclp-gpu-fix && git pull && ./scripts/install.sh`
 **Uninstall:** `cd ~/chrome-oclp-gpu-fix && ./scripts/uninstall.sh` (restores the original browser files)
 
@@ -51,6 +55,7 @@ Tested with the official Electron 45.8.2 runtime (Chromium 156): GPU compositing
 | Mac mini 7,1 (late 2014) — user report | Sequoia 15.8.0, OCLP 2.5.1 | Brave 1.101 |
 | MacBook Pro 11,5 (mid 2015, Iris Pro 5200 + AMD) — user report | Sequoia 15.8.5, OCLP 3.0.0 | Chrome |
 | MacBook Pro 11,5 (mid 2015, Iris Pro 5200 + AMD) — user report | OCLP 3.0.0 RC6 | Chrome, Vivaldi |
+| MacBook Pro 11,5 (mid 2015, Iris Pro 5200 + AMD) — user report | **Sonoma 14.8.10**, OCLP 2.5.1 | Chrome 159 (v1.5.3) |
 | MacBook Pro 11,2 (late 2013, Iris Pro 5200) — user report | Sequoia 15.8.5, OCLP 2.5.1 | Chrome 159 |
 | MacBook Pro 11,3 (late 2013 / mid 2014, Iris Pro 5200 + GT 750M) — user report | — | Chrome 159 |
 | iMac16,2 (21.5" Late 2015, Iris Pro 6200, Broadwell) — user report | Tahoe 26.7.4, OCLP 3.0.0 RC6 nightly | Chrome 159, Cra (v1.5.2) |
@@ -60,14 +65,14 @@ Tested with the official Electron 45.8.2 runtime (Chromium 156): GPU compositing
 | MacBook Pro 9,1 (mid 2012, HD 4000 + GT 650M) — user report | Ventura | Chrome 159 on the HD 4000 (forced onto the GT 650M, the GPU shows as disabled) |
 | iMac 11,1 (2009) with an upgraded AMD Radeon Pro WX 3200 (Polaris) — user report | Tahoe 26, OpenCore + OCLP-style root patches | Chrome 159 |
 
-Should also work on other Ivy Bridge, Haswell and Broadwell Macs on Ventura, Sequoia or Tahoe: MacBook Pro 9,x / 10,x / 11,x / 12,1, MacBook Air 5,x / 6,x / 7,x,
-iMac 13,x / 14,x / 16,x, Mac mini 6,x / 7,1. Sonoma has open problem reports (see Known limits). Not tested yet: [reports are welcome](https://github.com/Giovagni/chrome-oclp-gpu-fix/issues/new?template=compatibility-report.yml).
+Should also work on other Ivy Bridge, Haswell and Broadwell Macs on Ventura, Sonoma, Sequoia or Tahoe: MacBook Pro 9,x / 10,x / 11,x / 12,1, MacBook Air 5,x / 6,x / 7,x,
+iMac 13,x / 14,x / 16,x, Mac mini 6,x / 7,1. Sonoma needs v1.5.3 or later (see Known limits). Not tested yet: [reports are welcome](https://github.com/Giovagni/chrome-oclp-gpu-fix/issues/new?template=compatibility-report.yml).
 Supported browsers: Chrome (also Beta / Dev / Canary), Brave (also Beta / Nightly), Microsoft Edge (also Beta / Dev / Canary), Opera (also Beta / Developer), Vivaldi (also Snapshot), Helium, Cra. Chromium is detected but untested. Browser versions older than Chromium 152 still have the OpenGL backend and are skipped. Other Chromium browsers are not patched automatically; you can try `./scripts/patch.sh "/Applications/Name.app"` (untested). A browser patched this way is remembered and re-patched after its updates too; `./scripts/patch.sh --uninstall "/Applications/Name.app"` reverts it and forgets it. Electron apps: Electron 44+ via `electron.sh`.
 
 ## Known limits
 
 - Heavy WebGL pages are slow for the first few seconds while shaders compile.
-- **Sonoma:** doesn't work yet (reports from MacBook Pro 9,1, 11,1, 11,5 and Mac mini 7,1 on OCLP 2.5.1; the same models work on Ventura or Sequoia). The GPU log shows `Failed to create MTLSharedEvent`: on Sonoma, the Metal that OCLP 2.5.1 installs can't create shared events, even outside Chrome. A workaround is being tested in [#3](https://github.com/Giovagni/chrome-oclp-gpu-fix/issues/3).
+- **Sonoma (OCLP 2.5.1):** needs **v1.5.3** or later. On Sonoma, the Metal that OCLP 2.5.1 installs can't create shared events (even outside Chrome), so Chrome's GPU process exits with `Failed to create MTLSharedEvent`. Since v1.5.3 the shim emulates them; confirmed on a MacBook Pro 11,5 with Sonoma 14.8.10 ([#3](https://github.com/Giovagni/chrome-oclp-gpu-fix/issues/3)). If you're on Sonoma with an older version, update (see Install).
 - **Ivy Bridge on Tahoe:** one user reports that the full YouTube site stutters (embedded YouTube, Vimeo and local files are smooth). Other Chromium WebGL patches show the same, so it looks like a driver issue rather than this patch.
 - A future Chrome version may need a patch update. If `chrome://gpu` goes back to "Software only", update with the command above or open an issue.
 
