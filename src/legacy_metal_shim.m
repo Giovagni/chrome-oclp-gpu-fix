@@ -13,6 +13,8 @@
 //      compiler miscompiles in vertex functions (WebGL drew nothing).
 //   5. Drops [[max_total_threads_per_threadgroup(N)]] from compute kernels, which
 //      makes the same compiler fail every WebGPU compute pipeline.
+//   6. If -[MTLDevice newSharedEvent] returns nil (OCLP 2.5.1 on Sonoma), hands
+//      out an emulated shared event instead, so Dawn and ANGLE can start.
 // Every other query passes through unchanged.
 
 #import <Foundation/Foundation.h>
@@ -178,6 +180,220 @@ static void hookShaderCompilation(Class deviceClass) {
   }
 }
 
+// ---- Emulated MTLSharedEvent ----
+// On OCLP 2.5.1 + Sonoma, -[MTLDevice newSharedEvent] returns nil: the
+// Monterey-era Metal.framework builds its shared event on IOSurfaceSharedEvent
+// from the system's IOSurface.framework, and Sonoma's refuses to create one.
+// Dawn then fails device creation ("Failed to create MTLSharedEvent") and
+// Graphite/WebGPU/WebGL all go down with it.
+//
+// Both only use shared events inside the GPU process, to order work between
+// command buffers and to learn on the CPU when the GPU got past a point. So when
+// the real call fails we return LegacySharedEvent:
+//   - encodeSignalEvent: also signals a plain MTLEvent (GPU-side ordering, works
+//     across queues) and adds a completed handler that publishes the value to the
+//     CPU (signaledValue, listeners, waits).
+//   - encodeWaitForEvent: is skipped if the value is already reached on the CPU,
+//     forwarded to the plain MTLEvent if a GPU signal for it has been encoded,
+//     and otherwise skipped (it could only be met by a later CPU signal, which a
+//     plain MTLEvent can't see; a GPU wait for it would hang forever).
+//   - No cross-process handle (newSharedEventHandle returns nil).
+// LEGACYMETAL_EMULATE_SHARED_EVENT=1 forces the emulation, for testing on macOS
+// versions where the real call works; =2 also skips the plain MTLEvent (the
+// CPU-only path taken if newEvent fails too).
+
+@interface LegacySharedEvent : NSObject <MTLSharedEvent>
+- (instancetype)initWithDevice:(id<MTLDevice>)device;
+@property(nonatomic, readonly) id<MTLEvent> gpuEvent;  // nil if newEvent fails too
+@end
+
+static int gForceEmulatedSharedEvent;  // 0 off, 1 emulate, 2 emulate without MTLEvent
+
+@implementation LegacySharedEvent {
+  id<MTLDevice> _device;
+  NSCondition *_cond;
+  uint64_t _value;
+  uint64_t _maxEncodedGpuSignal;
+  NSMutableArray *_listeners;  // of @[value, queue, block]
+  NSString *_label;
+}
+
+- (instancetype)initWithDevice:(id<MTLDevice>)device {
+  if ((self = [super init])) {
+    _device = device;
+    _gpuEvent = gForceEmulatedSharedEvent == 2 ? nil : [device newEvent];
+    _cond = [NSCondition new];
+    _listeners = [NSMutableArray new];
+  }
+  return self;
+}
+
+- (id<MTLDevice>)device { return _device; }
+- (NSString *)label { return _label; }
+- (void)setLabel:(NSString *)label { _label = [label copy]; }
+
+- (uint64_t)signaledValue {
+  [_cond lock];
+  uint64_t v = _value;
+  [_cond unlock];
+  return v;
+}
+
+- (void)setSignaledValue:(uint64_t)value {
+  NSMutableArray *fire = [NSMutableArray new];
+  [_cond lock];
+  _value = value;
+  for (NSArray *l in [_listeners copy]) {
+    if ([l[0] unsignedLongLongValue] <= value) {
+      [fire addObject:l];
+      [_listeners removeObject:l];
+    }
+  }
+  [_cond broadcast];
+  [_cond unlock];
+  for (NSArray *l in fire) {
+    MTLSharedEventNotificationBlock block = l[2];
+    uint64_t v = value;
+    dispatch_async(l[1], ^{
+      block(self, v);
+    });
+  }
+}
+
+- (void)notifyListener:(MTLSharedEventListener *)listener
+               atValue:(uint64_t)value
+                 block:(MTLSharedEventNotificationBlock)block {
+  dispatch_queue_t q = listener.dispatchQueue ?: dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0);
+  [_cond lock];
+  BOOL now = _value >= value;
+  uint64_t v = _value;
+  if (!now) [_listeners addObject:@[ @(value), q, [block copy] ]];
+  [_cond unlock];
+  if (now) {
+    dispatch_async(q, ^{
+      block(self, v);
+    });
+  }
+}
+
+// macOS 14 API; ANGLE and Dawn call it when the OS reports 14+.
+- (BOOL)waitUntilSignaledValue:(uint64_t)value timeoutMS:(uint64_t)ms {
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:ms / 1000.0];
+  [_cond lock];
+  BOOL ok = YES;
+  while (_value < value && ok) ok = [_cond waitUntilDate:deadline];
+  ok = _value >= value;
+  [_cond unlock];
+  return ok;
+}
+
+- (MTLSharedEventHandle *)newSharedEventHandle {
+  return nil;
+}
+
+- (BOOL)noteGpuSignalEncoded:(uint64_t)value {
+  [_cond lock];
+  if (value > _maxEncodedGpuSignal) _maxEncodedGpuSignal = value;
+  [_cond unlock];
+  return _gpuEvent != nil;
+}
+
+// Whether a GPU wait for `value` must be kept (and can be met by the plain event).
+- (BOOL)needsGpuWait:(uint64_t)value {
+  [_cond lock];
+  BOOL need = _gpuEvent && _value < value && _maxEncodedGpuSignal >= value;
+  [_cond unlock];
+  return need;
+}
+
+@end
+
+static IMP gOrigNewSharedEvent;
+
+// newSharedEvent is in the "new" family: callers expect a +1 object, so both this
+// IMP and the original must be declared as returning retained.
+typedef id (*NewSharedEventFn)(id, SEL) __attribute__((ns_returns_retained));
+
+__attribute__((ns_returns_retained)) static id shim_newSharedEvent(id self, SEL _cmd) {
+  id event = gForceEmulatedSharedEvent ? nil : ((NewSharedEventFn)gOrigNewSharedEvent)(self, _cmd);
+  if (event) return event;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NSLog(@"legacy_metal_shim: newSharedEvent %s, using emulated shared events",
+          gForceEmulatedSharedEvent ? "emulation forced" : "returned nil");
+  });
+  return [[LegacySharedEvent alloc] initWithDevice:self];
+}
+
+// Original command buffer IMPs, per concrete class (Intel and AMD differ).
+typedef struct {
+  Class cls;
+  IMP signal, wait;
+} CommandBufferHooks;
+static CommandBufferHooks gCbHooks[8];
+static int gCbHookCount;
+
+static const CommandBufferHooks *hooksFor(id obj) {
+  for (Class c = object_getClass(obj); c; c = class_getSuperclass(c))
+    for (int i = 0; i < gCbHookCount; i++)
+      if (gCbHooks[i].cls == c) return &gCbHooks[i];
+  return NULL;
+}
+
+static void shim_encodeSignalEvent(id self, SEL _cmd, id event, uint64_t value) {
+  const CommandBufferHooks *h = hooksFor(self);
+  if (![event isKindOfClass:[LegacySharedEvent class]]) {
+    ((void (*)(id, SEL, id, uint64_t))h->signal)(self, _cmd, event, value);
+    return;
+  }
+  LegacySharedEvent *ev = event;
+  if ([ev noteGpuSignalEncoded:value]) {
+    ((void (*)(id, SEL, id, uint64_t))h->signal)(self, _cmd, ev.gpuEvent, value);
+  }
+  [(id<MTLCommandBuffer>)self addCompletedHandler:^(id<MTLCommandBuffer> cb) {
+    [ev setSignaledValue:value];
+  }];
+}
+
+static void shim_encodeWaitForEvent(id self, SEL _cmd, id event, uint64_t value) {
+  const CommandBufferHooks *h = hooksFor(self);
+  if (![event isKindOfClass:[LegacySharedEvent class]]) {
+    ((void (*)(id, SEL, id, uint64_t))h->wait)(self, _cmd, event, value);
+    return;
+  }
+  LegacySharedEvent *ev = event;
+  if ([ev needsGpuWait:value]) {
+    ((void (*)(id, SEL, id, uint64_t))h->wait)(self, _cmd, ev.gpuEvent, value);
+  }
+}
+
+static void hookCommandBufferClass(Class c) {
+  if (!c || gCbHookCount == (int)(sizeof gCbHooks / sizeof *gCbHooks)) return;
+  for (int i = 0; i < gCbHookCount; i++)
+    if (gCbHooks[i].cls == c) return;
+  SEL sigSel = @selector(encodeSignalEvent:value:), waitSel = @selector(encodeWaitForEvent:value:);
+  Method sig = class_getInstanceMethod(c, sigSel), wait = class_getInstanceMethod(c, waitSel);
+  if (!sig || !wait) return;
+  CommandBufferHooks h = {c, method_getImplementation(sig), method_getImplementation(wait)};
+  gCbHooks[gCbHookCount++] = h;
+  // class_replaceMethod adds the override on `c` itself, so a superclass shared
+  // with another device's command buffer class is left alone.
+  class_replaceMethod(c, sigSel, (IMP)shim_encodeSignalEvent, method_getTypeEncoding(sig));
+  class_replaceMethod(c, waitSel, (IMP)shim_encodeWaitForEvent, method_getTypeEncoding(wait));
+}
+
+static void hookSharedEvents(id<MTLDevice> device) {
+  Class dc = object_getClass(device);
+  Method m = class_getInstanceMethod(dc, @selector(newSharedEvent));
+  if (m && method_getImplementation(m) != (IMP)shim_newSharedEvent) {
+    IMP previous = method_setImplementation(m, (IMP)shim_newSharedEvent);
+    if (!gOrigNewSharedEvent) gOrigNewSharedEvent = previous;
+  }
+  id<MTLCommandQueue> queue = [device newCommandQueue];
+  hookCommandBufferClass(object_getClass([queue commandBuffer]));
+  hookCommandBufferClass(object_getClass([queue commandBufferWithUnretainedReferences]));
+}
+
 __attribute__((constructor)) static void shim_init(void) {
   // Injected by gpu_launcher; don't let it leak into anything this process spawns.
   unsetenv("DYLD_INSERT_LIBRARIES");
@@ -192,10 +408,14 @@ __attribute__((constructor)) static void shim_init(void) {
   }
   if (!gIsGpuProcess) return;
 
+  const char *force = getenv("LEGACYMETAL_EMULATE_SHARED_EVENT");
+  if (force) gForceEmulatedSharedEvent = strcmp(force, "1") == 0 ? 1 : strcmp(force, "2") == 0 ? 2 : 0;
+
   @autoreleasepool {
     backfillCompileOptions();
     for (id<MTLDevice> device in MTLCopyAllDevices()) {
       hookShaderCompilation(object_getClass(device));
+      hookSharedEvents(device);
       Method m = class_getInstanceMethod(object_getClass(device), @selector(supportsFamily:));
       if (!m || method_getImplementation(m) == (IMP)shim_supportsFamily) continue;
       IMP previous = method_setImplementation(m, (IMP)shim_supportsFamily);

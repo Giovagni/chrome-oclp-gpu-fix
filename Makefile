@@ -14,10 +14,18 @@ $(BUILD)/gpu_launcher: src/gpu_launcher.c | $(BUILD)
 	clang $(CFLAGS) -o $@ $<
 	codesign --force --sign - $@
 
+$(BUILD)/shared_event_test: tests/shared_event_test.m | $(BUILD)
+	clang $(CFLAGS) -fobjc-arc -framework Foundation -framework Metal -o $@ $<
+
+# Emulated MTLSharedEvent, forced on (the real one works outside Sonoma).
+test: $(BUILD)/liblegacymetalshim.dylib $(BUILD)/shared_event_test
+	DYLD_INSERT_LIBRARIES=$(BUILD)/liblegacymetalshim.dylib LEGACYMETAL_EMULATE_SHARED_EVENT=1 \
+	  $(BUILD)/shared_event_test --type=gpu-process
+
 $(BUILD):
 	mkdir -p $@
 
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all clean
+.PHONY: all clean test
