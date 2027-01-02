@@ -94,6 +94,29 @@ if [[ $MODE == list ]]; then
   exit 0
 fi
 
+# One run at a time: install.sh and the LaunchAgent (woken by the very files a
+# run is patching) would otherwise patch the same helpers concurrently.
+LOCK="$SUPPORT/.patch.lock"
+mkdir -p "$SUPPORT"
+waited=0
+until mkdir "$LOCK" 2>/dev/null; do
+  holder="$(cat "$LOCK/pid" 2>/dev/null || true)"
+  age=$(($(date +%s) - $(stat -f %m "$LOCK" 2>/dev/null || date +%s)))
+  # Stale: its process is gone, or it never wrote a pid within a minute.
+  if { [[ -n "$holder" ]] && ! kill -0 "$holder" 2>/dev/null; } || { [[ -z "$holder" ]] && ((age > 60)); }; then
+    rm -rf "$LOCK"
+    continue
+  fi
+  if ((waited >= 300)); then
+    echo "patch.sh: another run (pid ${holder:-?}) is still patching; giving up" >&2
+    exit 75
+  fi
+  sleep 1
+  waited=$((waited + 1))
+done
+echo $$ >"$LOCK/pid"
+trap 'rm -rf "$LOCK"' EXIT
+
 log() { [[ $QUIET == 1 ]] || echo "$@"; }
 stamp() { date "+%Y-%m-%d %H:%M:%S"; }
 # Ad-hoc sign; show real errors but not codesign's routine "replacing existing signature".
