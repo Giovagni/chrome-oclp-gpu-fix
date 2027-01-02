@@ -293,6 +293,17 @@ patch_app() {
   fi
   product="$(basename "${fwdir[0]}" " Framework.framework")"
 
+  # A browser installed system-wide (e.g. Chrome from Google's .pkg or an MDM) is
+  # owned by root, so its helpers can't be swapped. Say so once, up front, instead
+  # of failing halfway through. System-wide updates can make it root-owned again.
+  if [[ $EUID -ne 0 ]] &&
+     [[ -n "$(find "${fwdir[0]}/Versions" -path '*/Helpers/*' ! -user "$EUID" -print -quit 2>/dev/null)" ]]; then
+    echo "$(stamp) skip $(basename "$app" .app): owned by another user (root?), so it can't be patched. Fix with:" >&2
+    echo "  sudo chown -R \"\$(whoami)\" \"$app\"" >&2
+    echo "  then run this again." >&2
+    return
+  fi
+
   # Backups are kept per app, not per framework: Chrome Beta/Dev/Canary use the same
   # "Google Chrome Framework" as Chrome (and Edge channels share theirs), so a shared
   # folder would let each channel prune the other's backups as "no longer installed".
